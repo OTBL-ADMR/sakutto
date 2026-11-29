@@ -68,5 +68,6 @@ fetch migan_pipeline_v2.onnx \
 .venv/bin/python -c "import onnxruntime as o; print('onnxruntime', o.__version__, o.get_available_providers())"
 echo
 echo "Start the server:"
-echo "  $(pwd)/.venv/bin/python $(pwd)/server.py --model lama"
-echo "Optional: run it at login with the systemd user unit in sakutto-inpaint.service."
+echo "  $(pwd)/start_inpaint_server.sh"
+echo "Run it at login (Linux, systemd):"
+echo "  $(pwd)/start_inpaint_server.sh --install-service"

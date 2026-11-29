@@ -31,7 +31,9 @@ bash setup_inpaint_server.sh          # or --cuda / --rocm, see the top of the s
 .venv/bin/python server.py --model lama
 ```
 
-On Linux, `sakutto-inpaint.service` runs it as a systemd user service at login.
+Afterwards start it with `start_inpaint_server.bat` (Windows) or `./start_inpaint_server.sh`
+(Linux/macOS). On Linux, `./start_inpaint_server.sh --install-service` runs it at login as a
+systemd user service.
 
 Then in Sakutto settings: **In-place translation → Text removal → Local server (GPU)**, and
 allow access when asked.

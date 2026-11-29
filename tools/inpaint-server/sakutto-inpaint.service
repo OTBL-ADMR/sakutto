@@ -1,4 +1,6 @@
 # systemd user unit for the Sakutto text-removal helper (Linux).
+# Easiest: ./start_inpaint_server.sh --install-service writes this with the right paths.
+# By hand:
 #   mkdir -p ~/.config/systemd/user
 #   cp sakutto-inpaint.service ~/.config/systemd/user/
 #   (edit the two paths below if the folder is not ~/sakutto/tools/inpaint-server)
