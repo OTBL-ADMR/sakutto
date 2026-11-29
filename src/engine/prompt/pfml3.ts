@@ -1,6 +1,7 @@
 import { EngineError } from '../errors';
 import { sanitizeModelOutput } from '../text/sanitize';
 import type { Formality, GlossaryEntry } from '../types';
+import { HY_STOP_TOKENS } from './hymt';
 
 export const PFML3 = {
   tag: '<|plamo:tag|>',
@@ -13,7 +14,11 @@ export const PFML3 = {
 
 export const BOS_TOKEN = '<|plamo:bos|>';
 
-export const TRANSLATION_STOP_TOKENS: readonly string[] = [PFML3.tag, BOS_TOKEN];
+/**
+ * Stop strings for every supported model family. A PLaMo model never emits Hy-MT special
+ * tokens and the reverse, so one list serves both without changing either model's output.
+ */
+export const TRANSLATION_STOP_TOKENS: readonly string[] = [PFML3.tag, BOS_TOKEN, ...HY_STOP_TOKENS];
 
 const RESERVED_TOKEN = '<|plamo:';
 const LANGUAGE_PATTERN = /^[a-z]{2,3}(?:-[a-z]{4})?$/;
@@ -112,7 +117,7 @@ export function buildTranslationPrompt(input: PromptInput): string {
 
 export function cleanModelOutput(value: string): string {
   let output = value;
-  for (const marker of [PFML3.tag, BOS_TOKEN]) {
+  for (const marker of [PFML3.tag, BOS_TOKEN, '<｜hy_']) {
     const index = output.indexOf(marker);
     if (index !== -1) output = output.slice(0, index);
   }

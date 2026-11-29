@@ -151,10 +151,12 @@ describe('upstream revision check', () => {
   it('points every catalog target at resolve/main and checks all known revisions', async () => {
     const { pinnedModelTargets } = await import('../scripts/check-model-pins');
     const targets = pinnedModelTargets();
-    expect(targets).toHaveLength(2);
+    expect(targets).toHaveLength(3);
     for (const target of targets) {
       expect(target.url).toContain('/resolve/main/');
-      expect(target.revisions?.length).toBeGreaterThanOrEqual(2);
+      // PLaMo has republished its GGUFs; Hy-MT2 has one known revision so far.
+      const minimum = target.url.includes('/pfnet/') ? 2 : 1;
+      expect(target.revisions?.length).toBeGreaterThanOrEqual(minimum);
     }
 
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {

@@ -1,12 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { browser } from 'wxt/browser';
-  import {
-    HIGH_QUALITY_MODEL_ID,
-    SELECTABLE_MODEL_IDS,
-    getModel,
-    type ModelId,
-  } from '@/engine/model/catalog';
+  import { SELECTABLE_MODEL_IDS, getModel, type ModelId } from '@/engine/model/catalog';
   import {
     DEFAULT_OCR_TIER,
     OCR_ASSET_BUNDLES,
@@ -57,6 +52,7 @@
   } from '@/shared/messages';
   import { loadSettings, saveSettings } from '@/shared/storage';
   import { formatByteSize } from './format';
+  import { modelLabel } from './model-label';
 
   const models: readonly ModelId[] = SELECTABLE_MODEL_IDS;
   const ocrTiers = SELECTABLE_OCR_TIERS;
@@ -83,7 +79,7 @@
   );
 
   function label(id: ModelId): string {
-    return id === HIGH_QUALITY_MODEL_ID ? t('modelHigh') : t('modelStandard');
+    return modelLabel(id);
   }
 
   function ocrLabel(tier: OcrAssetId): string {

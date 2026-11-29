@@ -40,6 +40,7 @@
   import { integrityMessageKey, t, type MessageKey } from '@/shared/i18n';
   import { loadSettings } from '@/shared/storage';
   import { formatByteSize, formatByteSizeList } from '@/ui/format';
+  import { modelLabel } from '@/ui/model-label';
   import {
     isModelProgressMessage,
     requestEngineStatus,
@@ -287,14 +288,12 @@
   function progressLabel(): string {
     if (copyProgress) {
       const entry = getModel(copyProgress.modelId);
-      const label =
-        copyProgress.modelId === HIGH_QUALITY_MODEL_ID ? t('modelHigh') : t('modelStandard');
+      const label = modelLabel(copyProgress.modelId);
       return `${label}: ${formatByteSize(copyProgress.transfer.received)} / ${formatByteSize(entry.size)}`;
     }
     if (progress) {
       const entry = getModel(progress.modelId);
-      const label =
-        progress.modelId === HIGH_QUALITY_MODEL_ID ? t('modelHigh') : t('modelStandard');
+      const label = modelLabel(progress.modelId);
       return `${label}: ${formatByteSize(progress.received)} / ${formatByteSize(progress.total || entry.size)}`;
     }
     return '';

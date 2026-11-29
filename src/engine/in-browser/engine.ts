@@ -6,12 +6,9 @@ import {
   EngineError,
   toEngineError,
 } from '../errors';
-import {
-  buildTranslationPrompt,
-  cleanModelOutput,
-  sanitizeGlossary,
-  type PromptInput,
-} from '../prompt/pfml3';
+import { cleanModelOutput, sanitizeGlossary, type PromptInput } from '../prompt/pfml3';
+import { buildPrompt, type PromptFormat } from '../prompt/format';
+import { hymtSupportsLanguage } from '../prompt/hymt';
 import { ChunkStream } from '../queue/chunk-stream';
 import { JobScheduler, type ScheduledHandle, type SchedulerMode } from '../queue/scheduler';
 import { DEFAULT_PLAN_CONFIG, planWork, type PlanConfig, type WorkItem } from '../text/plan';
@@ -40,6 +37,8 @@ import type { LlamaRuntime } from './runtime';
 
 export interface InBrowserEngineOptions {
   config?: Partial<PlanConfig>;
+  /** How the loaded model expects prompts. Defaults to PLaMo's PFML3. */
+  promptFormat?: PromptFormat;
   contextTokens?: number;
   scheduler?: JobScheduler;
   /** CPU runtime used to retry one broken WebGPU piece without leaving the GPU session. */
@@ -135,6 +134,7 @@ export class InBrowserEngine implements IdentifiedEngine {
   readonly kind = 'plamo' as const;
 
   private readonly runtime: LlamaRuntime;
+  private readonly promptFormat: PromptFormat;
   private readonly config: PlanConfig;
   private readonly contextTokens: number;
   private readonly scheduler: JobScheduler;
@@ -144,6 +144,7 @@ export class InBrowserEngine implements IdentifiedEngine {
 
   constructor(runtime: LlamaRuntime, options: InBrowserEngineOptions = {}) {
     this.runtime = runtime;
+    this.promptFormat = options.promptFormat ?? 'pfml3';
     this.config = { ...DEFAULT_PLAN_CONFIG, ...options.config };
     this.contextTokens = options.contextTokens ?? CONTEXT_TOKENS;
     this.loadRetryRuntime = options.loadRetryRuntime;
@@ -618,13 +619,30 @@ export class InBrowserEngine implements IdentifiedEngine {
     }
   }
 
+  /** The target code the loaded model's prompt names, or '' when it cannot produce it. */
+  private promptTarget(target: string): string {
+    const tgt = plamoPromptTargetLanguage(target);
+    if (this.promptFormat === 'hymt') return hymtSupportsLanguage(tgt) ? tgt : '';
+    return tgt;
+  }
+
+  private promptSource(source: string): string | null {
+    const src = canonicalLanguage(source);
+    if (src !== null && this.promptFormat === 'hymt' && !hymtSupportsLanguage(src)) return null;
+    return src;
+  }
+
+  private buildPrompt(input: PromptInput): string {
+    return buildPrompt(this.promptFormat, input, this.runtime.addsBos === true);
+  }
+
   private async complete(
     text: string,
     options: TranslateOptions,
     signal: AbortSignal,
     onDelta: DeltaSink = () => undefined,
   ): Promise<PieceOutput> {
-    const tgt = plamoPromptTargetLanguage(options.tgt);
+    const tgt = this.promptTarget(options.tgt);
     if (tgt.length === 0) {
       throw new EngineError(
         'unsupported-language',
@@ -632,7 +650,7 @@ export class InBrowserEngine implements IdentifiedEngine {
       );
     }
 
-    const src = options.src === undefined ? null : canonicalLanguage(options.src);
+    const src = options.src === undefined ? null : this.promptSource(options.src);
     if (options.src !== undefined && !src) {
       throw new EngineError(
         'unsupported-language',
@@ -656,7 +674,7 @@ export class InBrowserEngine implements IdentifiedEngine {
       ...(glossary.length > 0 ? { glossary } : {}),
       ...(options.context ? { context: options.context } : {}),
     };
-    const prompt = buildTranslationPrompt(promptInput);
+    const prompt = this.buildPrompt(promptInput);
     const available = this.contextTokens - (await this.tokenCount(prompt, 'prompt')) - 8;
 
     if (available < 16) {
@@ -824,13 +842,13 @@ export class InBrowserEngine implements IdentifiedEngine {
       return { text: original, error: true };
     }
 
-    const tgt = plamoPromptTargetLanguage(options.tgt);
+    const tgt = this.promptTarget(options.tgt);
     if (tgt.length === 0) return { text: original, error: true };
-    const src = options.src === undefined ? null : canonicalLanguage(options.src);
+    const src = options.src === undefined ? null : this.promptSource(options.src);
     const glossary = sanitizeGlossary(options.glossary ?? []).filter((entry) =>
       aggressive.includes(entry.source),
     );
-    const prompt = buildTranslationPrompt({
+    const prompt = this.buildPrompt({
       text: aggressive,
       tgt,
       ...(src !== null ? { src } : {}),

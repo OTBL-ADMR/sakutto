@@ -1945,5 +1945,9 @@
   "imageInpaintLama": {
     "message": "LaMa（より自然）",
     "description": "Text-removal model choice: LaMa."
+  },
+  "modelHyMt2": {
+    "message": "Hy-MT2 (1.8B, Tencent)",
+    "description": "Name of the optional Tencent Hy-MT2 translation model."
   }
 }

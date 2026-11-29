@@ -26,6 +26,11 @@ export interface LlamaRuntime {
   complete(request: CompletionRequest): Promise<CompletionResult | void>;
   /** Real tokenizer length when the runtime can provide it (wllama `tokenize`). */
   tokenize?(text: string): Promise<number>;
+  /**
+   * Whether the tokenizer prepends BOS by itself. Undefined when the runtime cannot say
+   * (a local server); prompt builders that write BOS then assume it does not.
+   */
+  readonly addsBos?: boolean;
   dispose(): Promise<void>;
 }
 
@@ -328,11 +333,19 @@ export const createWllamaRuntime: RuntimeFactory = async (file, selection) => {
       }
     : undefined;
 
+  let addsBos: boolean | undefined;
+  try {
+    addsBos = wllama.mustAddBosToken?.();
+  } catch {
+    addsBos = undefined;
+  }
+
   return {
     backend: selection.backend,
     threads: selection.nThreads,
     parallel: selection.nParallel,
     ...(tokenize ? { tokenize } : {}),
+    ...(typeof addsBos === 'boolean' ? { addsBos } : {}),
     async complete(request: CompletionRequest): Promise<CompletionResult> {
       let hitMaxTokens = false;
       await gate.exclusive(async () => {

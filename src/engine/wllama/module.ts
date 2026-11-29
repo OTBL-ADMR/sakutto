@@ -76,6 +76,8 @@ export interface Wllama {
     },
   ): Promise<void>;
   tokenize?(text: string): Promise<number[] | number>;
+  /** True when llama.cpp prepends BOS to every prompt (the GGUF's add_bos_token). */
+  mustAddBosToken?(): boolean;
   exit(): Promise<void>;
 }
 

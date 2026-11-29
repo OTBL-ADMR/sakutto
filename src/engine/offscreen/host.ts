@@ -78,7 +78,9 @@ import { ModelManager, type LoadedModel } from '../model/manager';
 import { clearStoredSharedFolder } from '../model/shared-folder';
 import type { DownloadProgress } from '../model/download';
 import { QUALITY_PARAGRAPH } from '../model/suggestion';
-import { buildTranslationPrompt, cleanModelOutput } from '../prompt/pfml3';
+import { cleanModelOutput } from '../prompt/pfml3';
+import { buildPrompt, promptFormatForModel, type PromptFormat } from '../prompt/format';
+import { hymtSupportsLanguage } from '../prompt/hymt';
 import { isBrokenTranslation } from '../text/degenerate';
 import { CpuRetryRuntimeSlot } from './retry-runtime';
 import { translationStaysInSourceLanguage } from '@/pdf/language';
@@ -220,6 +222,7 @@ export async function warmup(
   runtime: LlamaRuntime,
   tgt: string,
   signal?: AbortSignal,
+  format: PromptFormat = 'pfml3',
 ): Promise<void> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), WARMUP_TIMEOUT_MS);
@@ -232,12 +235,16 @@ export async function warmup(
     const language = plamoPromptTargetLanguage(tgt);
     const japanese = language === 'ja' || language === JA_EASY_TARGET;
     const result = await runtime.complete({
-      prompt: buildTranslationPrompt({
-        text: 'Hello.',
-        src: japanese ? 'en' : 'ja',
-        tgt: language,
-        ...(japanese ? { form: 'polite' } : {}),
-      }),
+      prompt: buildPrompt(
+        format,
+        {
+          text: 'Hello.',
+          src: japanese ? 'en' : 'ja',
+          tgt: language === JA_EASY_TARGET && format === 'hymt' ? 'ja' : language,
+          ...(japanese ? { form: 'polite' } : {}),
+        },
+        runtime.addsBos === true,
+      ),
       maxTokens: 16,
       signal: controller.signal,
       onToken: (token) => {
@@ -683,9 +690,26 @@ export class EngineHost {
         acceptCachedTranslation,
       ),
       chrome: chromeForCache,
-      plamoSupports: (src, tgt) =>
-        (canonicalLanguage(tgt) !== null || isPlamoOnlyTarget(tgt)) &&
-        (src === undefined || src.trim().length === 0 || canonicalLanguage(src) !== null),
+      plamoSupports: (src, tgt) => {
+        // Hy-MT2 covers fewer languages and has no Easy Japanese; pairs it cannot write go to
+        // the built-in translator like any other pair the model lacks. A local server always
+        // speaks PLaMo's PFML3.
+        const hymt =
+          this.engineSource !== 'local-server' &&
+          promptFormatForModel(this.activeModelId) === 'hymt';
+        const target = canonicalLanguage(tgt);
+        const source =
+          src === undefined || src.trim().length === 0 ? undefined : canonicalLanguage(src);
+        if (source === null) return false;
+        if (hymt) {
+          return (
+            target !== null &&
+            hymtSupportsLanguage(target) &&
+            (source === undefined || hymtSupportsLanguage(source))
+          );
+        }
+        return target !== null || isPlamoOnlyTarget(tgt);
+      },
       chromeSupport: (segments, src, tgt) => this.chromeSupport(chrome, segments, src, tgt),
     });
 
@@ -988,7 +1012,7 @@ export class EngineHost {
       }
       if (controller.signal.aborted) return;
       try {
-        await warmup(loaded.runtime, 'ja', controller.signal);
+        await warmup(loaded.runtime, 'ja', controller.signal, promptFormatForModel(loaded.id));
       } catch (error) {
         if (controller.signal.aborted) throw error;
         if (!isDegenerateWarmup(error)) {
@@ -1000,7 +1024,7 @@ export class EngineHost {
           await services.leaveWebGpu('degenerate');
           if (controller.signal.aborted) throw error;
           loaded = await services.load(controller.signal);
-          await warmup(loaded.runtime, 'ja', controller.signal);
+          await warmup(loaded.runtime, 'ja', controller.signal, promptFormatForModel(loaded.id));
         }
       }
       if (controller.signal.aborted) return;
@@ -1718,11 +1742,15 @@ export class EngineHost {
 
       const started = performance.now();
       await loaded.runtime.complete({
-        prompt: buildTranslationPrompt({
-          text: QUALITY_PARAGRAPH,
-          tgt: plamoPromptTargetLanguage('ja'),
-          form: 'polite',
-        }),
+        prompt: buildPrompt(
+          promptFormatForModel(loaded.id),
+          {
+            text: QUALITY_PARAGRAPH,
+            tgt: plamoPromptTargetLanguage('ja'),
+            form: 'polite',
+          },
+          loaded.runtime.addsBos === true,
+        ),
         maxTokens: 512,
         signal: controller.signal,
         onToken: () => undefined,

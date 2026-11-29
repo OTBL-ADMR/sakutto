@@ -9,10 +9,14 @@ import type {
 import type { BackendSelection } from './backend';
 import { InBrowserEngine, type InBrowserEngineOptions } from './engine';
 import type { LlamaRuntime } from './runtime';
+import type { ModelId } from '../model/catalog';
+import { promptFormatForModel } from '../prompt/format';
 
 export interface LoadedRuntime {
   runtime: LlamaRuntime;
   selection: BackendSelection;
+  /** Which catalog model is loaded; selects its prompt format. PLaMo when absent. */
+  id?: ModelId;
 }
 
 export interface LazyInBrowserEngineOptions {
@@ -166,6 +170,7 @@ export class LazyInBrowserEngine implements IdentifiedEngine {
     const loaded = await this.options.loadRuntime(signal);
 
     return new InBrowserEngine(loaded.runtime, {
+      promptFormat: loaded.id ? promptFormatForModel(loaded.id) : 'pfml3',
       contextTokens: Math.floor(loaded.selection.nCtx / Math.max(1, loaded.selection.nParallel)),
       ...(this.options.config ? { config: this.options.config } : {}),
       ...(this.options.loadRetryRuntime ? { loadRetryRuntime: this.options.loadRetryRuntime } : {}),

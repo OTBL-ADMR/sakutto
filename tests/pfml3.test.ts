@@ -1,3 +1,4 @@
+import { HY_STOP_TOKENS } from '@/engine/prompt/hymt';
 import { describe, expect, it } from 'vitest';
 import {
   buildTranslationPrompt,
@@ -130,7 +131,9 @@ describe('PFML3 prompt', () => {
   });
 
   it('uses the documented stop tokens', () => {
-    expect(TRANSLATION_STOP_TOKENS).toEqual(['<|plamo:tag|>', '<|plamo:bos|>']);
+    // PLaMo's two markers first; Hy-MT2's end tokens follow and never occur in PLaMo output.
+    expect(TRANSLATION_STOP_TOKENS.slice(0, 2)).toEqual(['<|plamo:tag|>', '<|plamo:bos|>']);
+    expect(TRANSLATION_STOP_TOKENS.slice(2)).toEqual([...HY_STOP_TOKENS]);
   });
 
   it('strips stop tokens from generated text', () => {

@@ -1,4 +1,8 @@
-export type ModelId = 'plamo-3-translate-0.8b-q4_k_m' | 'plamo-3-translate-2b-q4_k_m';
+export type ModelId =
+  'plamo-3-translate-0.8b-q4_k_m' | 'plamo-3-translate-2b-q4_k_m' | 'hy-mt2-1.8b-q4_k_m';
+
+/** Prompt and language family: PLaMo 3 Translate (PFML3) or Tencent Hy-MT2 (chat template). */
+export type ModelFamily = 'plamo' | 'hymt';
 
 /** One officially published blob of a model file. */
 export interface ModelRevision {
@@ -9,7 +13,8 @@ export interface ModelRevision {
 
 export interface ModelEntry {
   id: ModelId;
-  params: '0.8B' | '2B';
+  family: ModelFamily;
+  params: '0.8B' | '1.8B' | '2B';
   quantization: 'Q4_K_M';
   repository: string;
   file: string;
@@ -72,6 +77,7 @@ function defineModel(
 
 const ZERO_EIGHT = defineModel({
   id: 'plamo-3-translate-0.8b-q4_k_m',
+  family: 'plamo',
   params: '0.8B',
   quantization: 'Q4_K_M',
   repository: 'pfnet/plamo-3-translate-0.8b-GGUF',
@@ -113,6 +119,7 @@ const ZERO_EIGHT = defineModel({
 
 const TWO = defineModel({
   id: 'plamo-3-translate-2b-q4_k_m',
+  family: 'plamo',
   params: '2B',
   quantization: 'Q4_K_M',
   repository: 'pfnet/plamo-3-translate-2b-GGUF',
@@ -147,16 +154,38 @@ const TWO = defineModel({
   ],
 });
 
+// Tencent Hy-MT2 1.8B (Apache-2.0), official llama.cpp GGUF. Architecture `hunyuan-dense`,
+// supported by the pinned llama.cpp. The STQ 1.25/2-bit variants need an unmerged kernel and
+// are deliberately not offered.
+const HY_MT2 = defineModel({
+  id: 'hy-mt2-1.8b-q4_k_m',
+  family: 'hymt',
+  params: '1.8B',
+  quantization: 'Q4_K_M',
+  repository: 'tencent/Hy-MT2-1.8B-GGUF',
+  file: 'Hy-MT2-1.8B-Q4_K_M.gguf',
+  revisions: [
+    {
+      commit: '1cd5208700acedef4ef93019b6cfc148b8522d45',
+      size: 1_133_080_448,
+      sha256: 'dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699',
+    },
+  ],
+});
+
 export const MODEL_CATALOG: Readonly<Record<ModelId, ModelEntry>> = Object.freeze({
   'plamo-3-translate-0.8b-q4_k_m': ZERO_EIGHT,
   'plamo-3-translate-2b-q4_k_m': TWO,
+  'hy-mt2-1.8b-q4_k_m': HY_MT2,
 });
 
 export const DEFAULT_MODEL_ID: ModelId = ZERO_EIGHT.id;
 
 export const HIGH_QUALITY_MODEL_ID: ModelId = TWO.id;
 
-export const SELECTABLE_MODEL_IDS: readonly ModelId[] = [ZERO_EIGHT.id, TWO.id];
+export const HY_MT2_MODEL_ID: ModelId = HY_MT2.id;
+
+export const SELECTABLE_MODEL_IDS: readonly ModelId[] = [ZERO_EIGHT.id, TWO.id, HY_MT2.id];
 
 const MODEL_IDS: ReadonlySet<string> = new Set<ModelId>(SELECTABLE_MODEL_IDS);
 

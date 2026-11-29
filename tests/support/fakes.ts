@@ -192,6 +192,7 @@ export function fakeEngine(
 export function makeEntry(overrides: Partial<ModelEntry> = {}): ModelEntry {
   const entry: Omit<ModelEntry, 'revisions'> = {
     id: 'plamo-3-translate-0.8b-q4_k_m',
+    family: 'plamo',
     params: '0.8B',
     quantization: 'Q4_K_M',
     repository: 'pfnet/example-GGUF',
