@@ -32,6 +32,9 @@ import {
   type ShortcutEnabled,
 } from './shortcuts';
 
+/** How Sakutto writes requests for a local server; see `Settings.localServerProtocol`. */
+export type LocalServerProtocol = 'pfml3' | 'chat';
+
 export const SETTINGS_SCHEMA_VERSION = 1;
 
 /**
@@ -346,6 +349,17 @@ export interface Settings {
   /** Set after the reader accepts the experimental-engine warning once. */
   localServerExperimentalAck: boolean;
   /**
+   * How requests are written for the local server. `pfml3` sends PLaMo's raw prompt to
+   * /v1/completions; `chat` sends a plain translation instruction to /v1/chat/completions,
+   * for general chat models (Gemma, Qwen, …) the server already runs.
+   */
+  localServerProtocol: LocalServerProtocol;
+  /**
+   * Image translation asks the local server's vision model (chat protocol, mmproj loaded) for
+   * block boxes and translations, and snaps the boxes onto the OCR detector's text regions.
+   */
+  imageVlm: boolean;
+  /**
    * When true, captions on the current page are translated on the device after the
    * content script is present. Off by default: this is the first slice (YouTube
    * on-demand tracks and HTML5 `textTracks`).
@@ -416,6 +430,8 @@ export type SettingsPatch = Partial<
     | 'localServerAllowRemote'
     | 'localServerParallel'
     | 'localServerExperimentalAck'
+    | 'localServerProtocol'
+    | 'imageVlm'
     | 'translateVideoCaptions'
     | 'videoCaptionDisplay'
     | 'videoCaptionSize'
@@ -463,6 +479,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   localServerTimeoutMs: DEFAULT_LOCAL_SERVER_TIMEOUT_MS,
   localServerAllowRemote: false,
   localServerParallel: DEFAULT_LOCAL_SERVER_PARALLEL,
+  localServerProtocol: 'pfml3',
+  imageVlm: false,
   localServerExperimentalAck: false,
   translateVideoCaptions: false,
   videoCaptionDisplay: 'bilingual',
@@ -539,6 +557,8 @@ export function normalizeSettings(value: unknown, uiLanguage: string): Settings 
     localServerAllowRemote: value.localServerAllowRemote === true,
     localServerParallel: normalizeParallel(value.localServerParallel),
     localServerExperimentalAck: value.localServerExperimentalAck === true,
+    localServerProtocol: value.localServerProtocol === 'chat' ? 'chat' : 'pfml3',
+    imageVlm: value.imageVlm === true,
     translateVideoCaptions: value.translateVideoCaptions === true,
     videoCaptionDisplay: value.videoCaptionDisplay === 'replace' ? 'replace' : 'bilingual',
     videoCaptionSize: normalizeVideoCaptionSize(value.videoCaptionSize),

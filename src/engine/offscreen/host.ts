@@ -668,7 +668,10 @@ export class EngineHost {
     const lazy = new LazyInBrowserEngine({ loadRuntime: load, loadRetryRuntime, onGpuLost });
     const localRuntime = new LocalServerRuntime(() => this.localConfig);
     this.localScheduler = new JobScheduler(localRuntime.parallel, 'pool');
-    const localEngine = new InBrowserEngine(localRuntime, { scheduler: this.localScheduler });
+    const localEngine = new InBrowserEngine(localRuntime, {
+      scheduler: this.localScheduler,
+      promptFormat: () => (this.localConfig.protocol === 'chat' ? 'chat' : 'pfml3'),
+    });
     const plamo = new PlamoSourceEngine(lazy, localEngine, () => this.engineSource);
 
     // A translation that still reads as the source must not become the cached answer for
@@ -697,6 +700,8 @@ export class EngineHost {
         const hymt =
           this.engineSource !== 'local-server' &&
           promptFormatForModel(this.activeModelId) === 'hymt';
+        // A general chat model on a local server writes every language Sakutto lists, Easy
+        // Japanese included, like PLaMo; it falls through to the PLaMo rule below.
         const target = canonicalLanguage(tgt);
         const source =
           src === undefined || src.trim().length === 0 ? undefined : canonicalLanguage(src);
@@ -919,6 +924,7 @@ export class EngineHost {
             decodeOcrImage(request.image),
             controller?.signal,
             request.inpaint,
+            request.detectOnly === true,
           );
           this.respond(port, request.requestId, result);
           return;
@@ -1489,6 +1495,7 @@ export class EngineHost {
       timeoutMs: request.localServer.timeoutMs,
       allowRemote: request.localServer.allowRemote,
       parallel: request.localServer.parallel,
+      protocol: request.localServer.protocol === 'chat' ? 'chat' : 'pfml3',
     });
     this.respond(port, request.requestId, null);
     this.touch();

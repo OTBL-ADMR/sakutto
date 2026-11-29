@@ -481,7 +481,7 @@ describe('ImageTranslationController in place', () => {
     });
     await controller.start('https://example.test/scan.png');
 
-    expect(recognize).toHaveBeenCalledWith(expect.anything(), 'migan');
+    expect(recognize).toHaveBeenCalledWith(expect.anything(), 'migan', false);
     expect((translate.mock.calls[0] as unknown[] | undefined)?.[0]).toEqual([
       { id: 'block-0', text: 'Hello' },
     ]);
@@ -511,10 +511,84 @@ describe('ImageTranslationController in place', () => {
     image();
     stubDrawingCanvas();
     const { recognize, translate } = await translatedController();
-    expect(recognize).toHaveBeenCalledWith(expect.anything(), undefined);
+    expect(recognize).toHaveBeenCalledWith(expect.anything(), undefined, false);
     expect((translate.mock.calls[0] as unknown[] | undefined)?.[0]).toEqual([
       { id: 'line-0', text: 'Hello' },
     ]);
     expect(document.querySelector('[data-sakutto-image-overlay]')).toBeNull();
+  });
+});
+
+describe('ImageTranslationController with a vision model', () => {
+  function stubCanvasForVlm() {
+    const drawn: string[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      return {
+        drawImage: vi.fn(),
+        getImageData: () => ({
+          width: this.width,
+          height: this.height,
+          data: new Uint8ClampedArray(this.width * this.height * 4).fill(255),
+        }),
+        putImageData: vi.fn(),
+        fillRect: vi.fn(),
+        strokeText: vi.fn(),
+        fillText: vi.fn((text: string) => drawn.push(text)),
+        measureText: (text: string) => ({ width: text.length * 6 }),
+      } as unknown as CanvasRenderingContext2D;
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,AA');
+    return drawn;
+  }
+
+  it('runs detection and the vision model together and draws the model translation', async () => {
+    const element = image();
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 100, height: 60 }),
+    );
+    const drawn = stubCanvasForVlm();
+    const recognize = vi.fn(async () => ({ ...ocr, regions: [{ ...region, text: '' }], text: '' }));
+    const translate = vi.fn();
+    const vlmTranslate = vi.fn(async () => [
+      { box: [0, 0, 200, 500] as [number, number, number, number], translation: '안녕' },
+    ]);
+    const controller = new ImageTranslationController({
+      labels,
+      recognize,
+      translate,
+      vlmTranslate,
+      loadSettings: async () => settings({ imageInPlace: true, imageVlm: true }),
+    });
+    await controller.start('https://example.test/scan.png');
+
+    expect(recognize).toHaveBeenCalledWith(expect.anything(), undefined, true);
+    expect(vlmTranslate).toHaveBeenCalledWith('data:image/jpeg;base64,AA', 'en', expect.anything());
+    expect(translate).not.toHaveBeenCalled();
+    expect(drawn).toContain('안녕');
+    const shadow = uiShadow(document.querySelector('[data-sakutto-image-translation]'));
+    expect(shadow?.querySelector('.body')?.textContent).toBe('안녕');
+  });
+
+  it('falls back to OCR and the translator when the vision model has nothing', async () => {
+    image();
+    stubCanvasForVlm();
+    const recognize = vi.fn(async () => ocr);
+    const translate = vi.fn(async function* () {
+      yield { id: 'line-0', textDelta: 'こんにちは', engine: 'plamo' } as const;
+    });
+    const controller = new ImageTranslationController({
+      labels,
+      recognize,
+      translate,
+      vlmTranslate: async () => null,
+      loadSettings: async () => settings({ imageVlm: true }),
+    });
+    await controller.start('https://example.test/scan.png');
+    expect(recognize).toHaveBeenLastCalledWith(expect.anything(), undefined, false);
+    expect(translate).toHaveBeenCalledOnce();
+    const shadow = uiShadow(document.querySelector('[data-sakutto-image-translation]'));
+    expect(shadow?.querySelector('.body')?.textContent).toContain('こんにちは');
   });
 });

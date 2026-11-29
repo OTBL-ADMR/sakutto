@@ -1949,5 +1949,29 @@
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."
+  },
+  "localServerProtocolLabel": {
+    "message": "リクエスト形式",
+    "description": "Local server settings: localServerProtocolLabel"
+  },
+  "localServerProtocolPfml3": {
+    "message": "PLaMo（/v1/completions に PLaMo 用プロンプト）",
+    "description": "Local server settings: localServerProtocolPfml3"
+  },
+  "localServerProtocolChat": {
+    "message": "Gemma や Qwen などのチャットモデル（/v1/chat/completions）",
+    "description": "Local server settings: localServerProtocolChat"
+  },
+  "localServerProtocolHelp": {
+    "message": "サーバーで動いている汎用モデルで翻訳するにはチャット形式を選びます。Sakutto は翻訳の指示だけを送り、対応するモデルでは thinking をオフにします。",
+    "description": "Local server settings: localServerProtocolHelp"
+  },
+  "localServerImageVlm": {
+    "message": "画像の翻訳にこのサーバーの画像対応モデルを使う",
+    "description": "Local server settings: localServerImageVlm"
+  },
+  "localServerImageVlmHelp": {
+    "message": "チャット形式と、画像用プロジェクターを読み込んだサーバーが必要です（llama-server では --mmproj）。モデルが画像を読んで翻訳し、Sakutto の OCR 検出器が文字の正確な位置を求めます。サーバーが応答しないときは OCR での翻訳に戻ります。",
+    "description": "Local server settings: localServerImageVlmHelp"
   }
 }

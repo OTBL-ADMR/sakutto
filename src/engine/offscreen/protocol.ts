@@ -220,6 +220,8 @@ export interface OcrRecognizeRequest {
   image: OcrImagePayload;
   /** Also return the image with the recognized text removed by this model. */
   inpaint?: InpaintModelId;
+  /** Only find text regions; skip recognition (a vision model reads the text). */
+  detectOnly?: boolean;
 }
 
 export interface OcrCancelRequest {
@@ -264,6 +266,8 @@ export interface LocalServerHostConfig {
   timeoutMs: number;
   allowRemote: boolean;
   parallel: number;
+  /** Absent from older callers; treated as `pfml3`. */
+  protocol?: 'pfml3' | 'chat';
 }
 
 export interface SourceSetRequest {
@@ -514,6 +518,7 @@ function isLocalServerHostConfig(value: unknown): value is LocalServerHostConfig
     typeof value.timeoutMs === 'number' &&
     Number.isFinite(value.timeoutMs) &&
     typeof value.allowRemote === 'boolean' &&
+    (value.protocol === undefined || value.protocol === 'pfml3' || value.protocol === 'chat') &&
     typeof value.parallel === 'number' &&
     Number.isFinite(value.parallel)
   );
@@ -611,7 +616,8 @@ export function isEngineHostRequest(value: unknown): value is EngineHostRequest 
       return (
         isOcrTier(value.tier) &&
         isOcrImagePayload(value.image) &&
-        (value.inpaint === undefined || isInpaintModelId(value.inpaint))
+        (value.inpaint === undefined || isInpaintModelId(value.inpaint)) &&
+        (value.detectOnly === undefined || typeof value.detectOnly === 'boolean')
       );
     case 'ocr-status':
     case 'ocr-download':

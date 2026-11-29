@@ -21,6 +21,7 @@ export interface ParsedServerUrl {
   protocol: 'http:' | 'https:';
   hostname: string;
   completionsUrl: string;
+  chatCompletionsUrl: string;
   modelsUrl: string;
 }
 
@@ -96,6 +97,7 @@ export function parseServerUrl(value: string): ParsedServerUrl | null {
     protocol: parsed.protocol,
     hostname: parsed.hostname,
     completionsUrl: `${base}/completions`,
+    chatCompletionsUrl: `${base}/chat/completions`,
     modelsUrl: `${base}/models`,
   };
 }

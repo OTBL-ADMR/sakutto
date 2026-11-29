@@ -1940,5 +1940,29 @@
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."
+  },
+  "localServerProtocolLabel": {
+    "message": "요청 형식",
+    "description": "Local server settings: localServerProtocolLabel"
+  },
+  "localServerProtocolPfml3": {
+    "message": "PLaMo (/v1/completions에 PLaMo 전용 프롬프트)",
+    "description": "Local server settings: localServerProtocolPfml3"
+  },
+  "localServerProtocolChat": {
+    "message": "Gemma, Qwen 같은 채팅 모델 (/v1/chat/completions)",
+    "description": "Local server settings: localServerProtocolChat"
+  },
+  "localServerProtocolHelp": {
+    "message": "서버에서 이미 돌고 있는 범용 모델로 번역하려면 채팅 형식을 고르세요. Sakutto는 번역 지시문만 보내고, 모델이 지원하면 thinking을 끕니다.",
+    "description": "Local server settings: localServerProtocolHelp"
+  },
+  "localServerImageVlm": {
+    "message": "이미지 번역에 이 서버의 비전 모델 사용",
+    "description": "Local server settings: localServerImageVlm"
+  },
+  "localServerImageVlmHelp": {
+    "message": "채팅 형식과, 비전 프로젝터를 붙여 띄운 서버가 필요합니다(llama-server는 --mmproj). 모델이 이미지를 읽고 번역하고, Sakutto의 OCR 탐지기가 글자의 정확한 위치를 잡습니다. 서버가 응답하지 못하면 OCR 번역으로 돌아갑니다.",
+    "description": "Local server settings: localServerImageVlmHelp"
   }
 }

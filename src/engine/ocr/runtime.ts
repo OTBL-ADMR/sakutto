@@ -218,8 +218,12 @@ export class OcrRuntime {
     }
   }
 
-  recognize(image: DecodedOcrImage, signal: AbortSignal): Promise<OcrResult> {
-    return this.pipeline.run(image, signal);
+  recognize(
+    image: DecodedOcrImage,
+    signal: AbortSignal,
+    options?: { detectOnly?: boolean },
+  ): Promise<OcrResult> {
+    return this.pipeline.run(image, signal, options);
   }
 
   async release(): Promise<void> {

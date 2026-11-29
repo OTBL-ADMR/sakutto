@@ -21,10 +21,17 @@ import {
   type Settings,
 } from '@/shared/settings';
 import { translateViaBackground } from '@/shared/translation-client';
-import type { ImageCaptureRect, ImageCaptureRequest } from '@/shared/image';
+import {
+  isImageVlmResponse,
+  type ImageCaptureRect,
+  type ImageCaptureRequest,
+  type ImageVlmBlock,
+  type ImageVlmRequest,
+} from '@/shared/image';
 import { ocrDownloadLabel, ocrDownloadProgressLabel, ocrTierOf } from '@/ui/ocr-download';
 import { BUBBLE_STYLE, appendCopyIcons, attachUiShadow, uiShadow } from './overlay';
 import { drawOverlay, groupBlocks, type OverlayBlock, type Rect } from './image-overlay';
+import { snapVlmBlocks } from './vlm-snap';
 
 const MAX_IMAGE_SIDE = 2048;
 const POPUP_MARGIN_PX = 8;
@@ -81,7 +88,20 @@ const OVERLAY_FONT_FAMILY =
 interface ImageTranslationOptions {
   labels: ImageTranslationLabels;
   loadSettings?: () => Promise<Settings>;
-  recognize?: (payload: OcrImagePayload, inpaint?: InpaintModelId) => Promise<OcrResult | null>;
+  recognize?: (
+    payload: OcrImagePayload,
+    inpaint?: InpaintModelId,
+    detectOnly?: boolean,
+  ) => Promise<OcrResult | null>;
+  /**
+   * Reads and translates the whole image with the local server's vision model. Returns null
+   * when it is unavailable, so the OCR + translation path runs instead.
+   */
+  vlmTranslate?: (
+    imageDataUrl: string,
+    tgt: string,
+    signal: AbortSignal,
+  ) => Promise<ImageVlmBlock[] | null>;
   translate?: (
     segments: readonly TranslateSegment[],
     options: TranslateOptions,
@@ -428,34 +448,52 @@ export class ImageTranslationController {
         inPlace && settings.imageInpaint !== 'off' ? settings.imageInpaint : undefined;
       const recognize =
         this.options.recognize ??
-        (async (payload: OcrImagePayload, model?: InpaintModelId) => {
+        (async (payload: OcrImagePayload, model?: InpaintModelId, detectOnly?: boolean) => {
           const outcome = await requestOcrRecognizeDetailed(
             settings.selectedOcrTier,
             payload,
             controller.signal,
             model,
+            detectOnly === true,
           );
           if (outcome.error === 'model-missing') throw new OcrModelMissingError();
           return outcome.result;
         });
       const payload = encodeOcrImage(pixels);
       // A silent recognizer must never leave the panel at "translating" forever.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => {
-            controller.abort();
-            reject(new Error('OCR timed out'));
-          },
-          ocrRecognitionTimeoutMs(settings.selectedOcrTier, inpaint) + 2_000,
-        );
-      });
-      let result: OcrResult | null;
-      try {
-        result = await Promise.race([recognize(payload, inpaint), timeout]);
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
+      const recognizeTimed = async (detectOnly: boolean): Promise<OcrResult | null> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(
+            () => {
+              controller.abort();
+              reject(new Error('OCR timed out'));
+            },
+            ocrRecognitionTimeoutMs(settings.selectedOcrTier, inpaint) + 2_000,
+          );
+        });
+        try {
+          return await Promise.race([recognize(payload, inpaint, detectOnly), timeout]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+      };
+
+      if (settings.imageVlm === true) {
+        const painted = await this.translateWithVlm({
+          pixels,
+          placement,
+          inPlace,
+          target: settings.targetLanguage,
+          detect: () => recognizeTimed(true),
+          generation,
+          signal: controller.signal,
+        });
+        if (painted) return;
+        // The vision model is off, unreachable or answered nothing usable: read with OCR.
       }
+
+      const result = await recognizeTimed(false);
       this.throwIfStale(generation, controller.signal);
       if (!result) throw new Error('OCR failed');
       const blocks = inPlace ? groupBlocks(result) : null;
@@ -1010,6 +1048,65 @@ export class ImageTranslationController {
     this.reposition();
   }
 
+  /**
+   * Vision-model path: OCR finds where text is (detection only, no recognizer runs) while the
+   * local server's vision model reads and translates the image; both run at once. Returns
+   * false when the model gave nothing usable, so the caller falls back to OCR + translation.
+   */
+  private async translateWithVlm(job: {
+    pixels: ImageDataLike;
+    placement: PixelPlacement | null;
+    inPlace: boolean;
+    target: string;
+    detect: () => Promise<OcrResult | null>;
+    generation: number;
+    signal: AbortSignal;
+  }): Promise<boolean> {
+    const vlm = this.options.vlmTranslate ?? requestVlmTranslate;
+    let imageUrl: string;
+    try {
+      imageUrl = pixelsDataUrl(job.pixels);
+    } catch {
+      return false;
+    }
+    const [detected, read] = await Promise.allSettled([
+      job.detect(),
+      vlm(imageUrl, job.target, job.signal),
+    ]);
+    this.throwIfStale(job.generation, job.signal);
+    if (read.status !== 'fulfilled' || !read.value || read.value.length === 0) return false;
+    const blocks = read.value;
+    const detection = detected.status === 'fulfilled' ? detected.value : null;
+    const text = blocks
+      .map((block) => block.translation)
+      .join('\n')
+      .trim();
+    if (!text) return false;
+    const source = blocks
+      .map((block) => block.text ?? '')
+      .filter((line) => line.trim().length > 0)
+      .join('\n');
+    this.paintText(text, false, source || undefined);
+    if (job.inPlace && job.placement) {
+      try {
+        const snapped = snapVlmBlocks(blocks, detection, job.pixels.width, job.pixels.height);
+        if (snapped.blocks.length > 0) {
+          this.showOverlay(
+            job.pixels,
+            detection ?? { regions: [], lines: [], text: '' },
+            snapped.blocks,
+            snapped.translations,
+            job.placement,
+          );
+          this.paintInPlaceNote(detection?.inpaintError);
+        }
+      } catch (error) {
+        (globalThis as { console: Console }).console.warn('In-place drawing failed:', error);
+      }
+    }
+    return true;
+  }
+
   private async readPixels(
     sourceUrl: string,
   ): Promise<{ pixels: ImageDataLike; placement: PixelPlacement | null }> {
@@ -1167,5 +1264,39 @@ export class ImageTranslationController {
     host.style.top = String(rect.y + rect.height * placement.top) + 'px';
     host.style.width = String(rect.width * placement.width) + 'px';
     host.style.height = String(rect.height * placement.height) + 'px';
+  }
+}
+
+/** JPEG data URL of pixels the content script already read, for the vision model. */
+function pixelsDataUrl(pixels: ImageDataLike): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = pixels.width;
+  canvas.height = pixels.height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Canvas is unavailable');
+  context.putImageData(
+    new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height),
+    0,
+    0,
+  );
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+async function requestVlmTranslate(
+  image: string,
+  tgt: string,
+  signal: AbortSignal,
+): Promise<ImageVlmBlock[] | null> {
+  if (signal.aborted) return null;
+  try {
+    const response: unknown = await browser.runtime.sendMessage({
+      type: 'image:vlm',
+      image,
+      tgt,
+    } satisfies ImageVlmRequest);
+    if (!isImageVlmResponse(response) || !response.ok) return null;
+    return response.blocks;
+  } catch {
+    return null;
   }
 }

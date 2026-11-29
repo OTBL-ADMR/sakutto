@@ -1,9 +1,10 @@
 import { abortError, EngineError, isAbortError, isEngineError } from '../errors';
 import { buildTranslationPrompt, TRANSLATION_STOP_TOKENS } from '../prompt/pfml3';
+import { buildChatInstruction } from '../prompt/chat';
 import { forwardCompletionToken, type CompletionRequest } from '../in-browser/runtime';
 import { plamoPromptTargetLanguage } from '@/shared/languages';
 import { isRecord } from '@/shared/object';
-import type { Settings } from '@/shared/settings';
+import type { LocalServerProtocol, Settings } from '@/shared/settings';
 import {
   DEFAULT_LOCAL_SERVER_PARALLEL,
   DEFAULT_LOCAL_SERVER_TIMEOUT_MS,
@@ -19,6 +20,8 @@ export interface LocalServerConfig {
   timeoutMs: number;
   allowRemote: boolean;
   parallel: number;
+  /** `pfml3`: raw PLaMo prompt to /v1/completions. `chat`: instruction to /v1/chat/completions. */
+  protocol: LocalServerProtocol;
 }
 
 export interface LocalServerModel {
@@ -88,6 +91,14 @@ function looksLikeMissingCompletions(status: number, body: unknown): boolean {
   if (detail.trim().length === 0) return true;
   return /^(not found|404|cannot post|unknown (endpoint|path|url|route)|no such (url|route|endpoint|path)|invalid url|method not allowed)\b/iu.test(
     detail.trim(),
+  );
+}
+
+function chatMissingError(detail: string): EngineError {
+  return new EngineError(
+    'server-failed',
+    'The local server has no Chat Completions API (/v1/chat/completions).',
+    { detail },
   );
 }
 
@@ -213,6 +224,53 @@ function guardRemote(config: LocalServerConfig, hostname: string): void {
   }
 }
 
+/** Parsed URL for a request, after the same checks every local-server request passes. */
+export function guardServerUrl(config: LocalServerConfig) {
+  const parsed = requireParsed(config);
+  guardRemote(config, parsed.hostname);
+  return parsed;
+}
+
+/**
+ * One non-streaming chat request (image translation). Kept in this file so the local server
+ * stays reachable from a single network sink; returns the first choice's message content.
+ */
+export async function postChatOnServer(
+  config: LocalServerConfig,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+  signal: AbortSignal,
+  fetchImpl: LocalServerFetch = fetch,
+): Promise<string> {
+  const parsed = guardServerUrl(config);
+  const deadline = startDeadline(timeoutMs, signal);
+  try {
+    const response = await fetchServer(
+      parsed.chatCompletionsUrl,
+      {
+        method: 'POST',
+        headers: { ...headers(config.apiKey), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...(config.model ? { model: config.model } : {}), ...body }),
+      },
+      deadline,
+      fetchImpl,
+    );
+    const payload = await readJson(response);
+    if (!response.ok) {
+      if (looksLikeMissingCompletions(response.status, payload)) {
+        throw chatMissingError(readErrorMessage(payload) || `HTTP ${String(response.status)}`);
+      }
+      throw serverHttpError(response.status, payload);
+    }
+    return completionText(payload);
+  } catch (error) {
+    if (isEngineError(error) && error.code !== 'aborted') throw error;
+    throw mapFetchError(error, deadline.timedOut());
+  } finally {
+    deadline.dispose();
+  }
+}
+
 interface Deadline {
   readonly signal: AbortSignal;
   timedOut(): boolean;
@@ -258,6 +316,24 @@ async function fetchServer(
   } catch (error) {
     throw mapFetchError(error, deadline.timedOut());
   }
+}
+
+/**
+ * Chat request for a general model. Thinking is turned off where the template supports it
+ * (Gemma 4, Qwen 3): a translation needs no reasoning and it would only cost time.
+ */
+export function chatBody(
+  config: LocalServerConfig,
+  request: CompletionRequest,
+): Record<string, unknown> {
+  return {
+    ...(config.model.length > 0 ? { model: config.model } : {}),
+    messages: [{ role: 'user', content: request.prompt }],
+    max_tokens: request.maxTokens,
+    temperature: 0,
+    stream: true,
+    chat_template_kwargs: { enable_thinking: false },
+  };
 }
 
 export function completionBody(
@@ -362,14 +438,15 @@ export async function completeOnServer(
   const parsed = requireParsed(config);
   guardRemote(config, parsed.hostname);
   const deadline = startDeadline(config.timeoutMs, request.signal);
+  const chat = config.protocol === 'chat';
 
   try {
     const response = await fetchServer(
-      parsed.completionsUrl,
+      chat ? parsed.chatCompletionsUrl : parsed.completionsUrl,
       {
         method: 'POST',
         headers: { ...headers(config.apiKey), 'Content-Type': 'application/json' },
-        body: JSON.stringify(completionBody(config, request)),
+        body: JSON.stringify(chat ? chatBody(config, request) : completionBody(config, request)),
       },
       deadline,
       fetchImpl,
@@ -379,7 +456,7 @@ export async function completeOnServer(
       const payload = await readJson(response);
       const detail = readErrorMessage(payload) || `HTTP ${String(response.status)}`;
       if (looksLikeMissingCompletions(response.status, payload)) {
-        throw completionsMissingError(detail);
+        throw chat ? chatMissingError(detail) : completionsMissingError(detail);
       }
       throw serverHttpError(response.status, payload);
     }
@@ -436,14 +513,18 @@ export async function listServerModels(
   }
 }
 
-function connectionProbeRequest(signal: AbortSignal): CompletionRequest {
+function connectionProbeRequest(
+  signal: AbortSignal,
+  protocol: LocalServerProtocol,
+): CompletionRequest {
+  const input = {
+    text: CONNECTION_PROBE_TEXT,
+    src: 'en',
+    tgt: plamoPromptTargetLanguage('ja'),
+    form: 'polite' as const,
+  };
   return {
-    prompt: buildTranslationPrompt({
-      text: CONNECTION_PROBE_TEXT,
-      src: 'en',
-      tgt: plamoPromptTargetLanguage('ja'),
-      form: 'polite',
-    }),
+    prompt: protocol === 'chat' ? buildChatInstruction(input) : buildTranslationPrompt(input),
     maxTokens: CONNECTION_PROBE_MAX_TOKENS,
     signal,
     onToken: () => undefined,
@@ -471,7 +552,11 @@ export async function testLocalServer(
         ),
       };
     }
-    await completeOnServer(config, connectionProbeRequest(new AbortController().signal), fetchImpl);
+    await completeOnServer(
+      config,
+      connectionProbeRequest(new AbortController().signal, config.protocol),
+      fetchImpl,
+    );
     return { ok: true, models };
   } catch (error) {
     const mapped =
@@ -496,5 +581,6 @@ export function localServerConfigFromSettings(stored: Settings | null): LocalSer
     timeoutMs: stored?.localServerTimeoutMs ?? DEFAULT_LOCAL_SERVER_TIMEOUT_MS,
     allowRemote: stored?.localServerAllowRemote === true,
     parallel: stored?.localServerParallel ?? DEFAULT_LOCAL_SERVER_PARALLEL,
+    protocol: stored?.localServerProtocol === 'chat' ? 'chat' : 'pfml3',
   };
 }

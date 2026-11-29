@@ -23,7 +23,11 @@ import type { OcrResult } from './types';
 import type { DecodedOcrImage } from './codec';
 
 export interface OcrRuntimeLike {
-  recognize(image: DecodedOcrImage, signal: AbortSignal): Promise<unknown>;
+  recognize(
+    image: DecodedOcrImage,
+    signal: AbortSignal,
+    options?: { detectOnly?: boolean },
+  ): Promise<unknown>;
   release(): void | Promise<void>;
 }
 
@@ -121,6 +125,7 @@ export class OcrHost {
     image: DecodedOcrImage,
     signal?: AbortSignal,
     inpaint?: InpaintModelId,
+    detectOnly = false,
   ): Promise<unknown> {
     const controller = this.track(requestId, 'recognize', tier, signal);
     const timeoutMs = this.options.timeoutMs;
@@ -139,7 +144,9 @@ export class OcrHost {
         const runtime = await this.loadRuntime(tier, controller.signal);
         if (controller.signal.aborted) throw abortError();
         const recognition = (async () => {
-          const result = await runtime.recognize(image, controller.signal);
+          const result = detectOnly
+            ? await runtime.recognize(image, controller.signal, { detectOnly: true })
+            : await runtime.recognize(image, controller.signal);
           return inpaint ? this.withInpaint(result, image, inpaint, controller.signal) : result;
         })();
         const forget = (): void => {

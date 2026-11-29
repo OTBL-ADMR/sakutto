@@ -14,7 +14,7 @@
   import { t } from '@/shared/i18n';
   import type { EngineSource } from '@/shared/engine-status';
   import { PROJECT_LINKS } from '@/shared/plamo-license';
-  import type { Settings, SettingsPatch } from '@/shared/settings';
+  import type { LocalServerProtocol, Settings, SettingsPatch } from '@/shared/settings';
   import type { Snippet } from 'svelte';
 
   interface Props {
@@ -44,6 +44,28 @@
     }
     permissionDenied = false;
     return true;
+  }
+
+  async function changeProtocol(protocol: LocalServerProtocol): Promise<void> {
+    testOk = false;
+    testError = null;
+    // The vision path needs a chat model; leaving chat turns it off with it.
+    await onUpdate(
+      protocol === 'chat'
+        ? { localServerProtocol: protocol }
+        : { localServerProtocol: protocol, imageVlm: false },
+    );
+  }
+
+  async function changeImageVlm(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const enabled = input.checked;
+    // Ask for host access first, while the click still counts as a user gesture.
+    if (enabled && !(await grantIfNeeded(settings.localServerUrl))) {
+      input.checked = false;
+      return;
+    }
+    await onUpdate({ imageVlm: enabled });
   }
 
   async function applySource(source: EngineSource, ack = false): Promise<void> {
@@ -183,6 +205,7 @@
       timeoutMs: settings.localServerTimeoutMs,
       allowRemote: settings.localServerAllowRemote,
       parallel: settings.localServerParallel,
+      protocol: settings.localServerProtocol,
     });
     models = result.models;
     testOk = result.ok;
@@ -311,6 +334,40 @@
         </datalist>
       </label>
       <p class="help" id="local-server-model-help">{t('localServerModelHelp')}</p>
+
+      <div class="field" role="radiogroup" aria-labelledby="local-server-protocol-label">
+        <span id="local-server-protocol-label">{t('localServerProtocolLabel')}</span>
+        <label class="check">
+          <input
+            type="radio"
+            name="local-server-protocol"
+            checked={settings.localServerProtocol !== 'chat'}
+            onchange={() => void changeProtocol('pfml3')}
+          />
+          <span>{t('localServerProtocolPfml3')}</span>
+        </label>
+        <label class="check">
+          <input
+            type="radio"
+            name="local-server-protocol"
+            checked={settings.localServerProtocol === 'chat'}
+            onchange={() => void changeProtocol('chat')}
+          />
+          <span>{t('localServerProtocolChat')}</span>
+        </label>
+      </div>
+      <p class="help">{t('localServerProtocolHelp')}</p>
+
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={settings.imageVlm}
+          disabled={settings.localServerProtocol !== 'chat'}
+          onchange={(event) => void changeImageVlm(event)}
+        />
+        <span>{t('localServerImageVlm')}</span>
+      </label>
+      <p class="help">{t('localServerImageVlmHelp')}</p>
 
       <details class="advanced">
         <summary>{t('localServerAdvanced')}</summary>

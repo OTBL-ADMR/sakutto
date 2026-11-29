@@ -216,6 +216,8 @@ export interface OcrRecognizeRequest {
   image: OcrImagePayload;
   /** Also return a copy of the image with the recognized text removed by this model. */
   inpaint?: InpaintModelId;
+  /** Only find text regions, without recognizing them. */
+  detectOnly?: boolean;
 }
 
 export interface OcrProgressMessage {
@@ -437,6 +439,7 @@ export function isOcrRecognizeRequest(value: unknown): value is OcrRecognizeRequ
     value.type === 'ocr:recognize' &&
     isOcrRecognizeTier(value.tier) &&
     (value.inpaint === undefined || isInpaintModelId(value.inpaint)) &&
+    (value.detectOnly === undefined || typeof value.detectOnly === 'boolean') &&
     typeof value.requestId === 'string' &&
     value.requestId.length > 0 &&
     isRecord(value.image) &&
@@ -747,6 +750,7 @@ export async function requestOcrRecognizeDetailed(
   image: OcrImagePayload,
   signal?: AbortSignal,
   inpaint?: InpaintModelId,
+  detectOnly = false,
 ): Promise<OcrRecognizeOutcome> {
   const requestId = createOcrRequestId();
   const cancel = (): void => {
@@ -775,6 +779,7 @@ export async function requestOcrRecognizeDetailed(
         requestId,
         image,
         ...(inpaint ? { inpaint } : {}),
+        ...(detectOnly ? { detectOnly: true } : {}),
       } satisfies OcrRecognizeRequest),
       timeout,
     ]);

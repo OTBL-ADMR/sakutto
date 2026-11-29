@@ -45,7 +45,8 @@ import {
   type PdfOpenResult,
 } from '@/shared/pdf';
 import { tabServesPdf } from '@/background/pdf-detect';
-import { isImageCaptureRequest } from '@/shared/image';
+import { isImageCaptureRequest, isImageVlmRequest, type ImageVlmResponse } from '@/shared/image';
+import { localServerConfigFromSettings } from '@/engine/local-server/client';
 import { sendExtensionModelProgress } from '@/background/extension-progress-sink';
 import { broadcastModelProgress } from '@/background/progress-broadcast';
 import { measureQuality } from '@/background/quality';
@@ -422,6 +423,28 @@ export default defineBackground(() => {
       return true;
     }
 
+    if (isImageVlmRequest(message)) {
+      // Image pixels go only to the local server the reader configured and enabled for
+      // images, the same origin (and the same remote-URL guard) as local-server translation.
+      void (async (): Promise<ImageVlmResponse> => {
+        const settings = await ensureSettings();
+        if (!settings.imageVlm) return { ok: false, error: 'disabled' };
+        const { translateImageOnServer } = await import('@/engine/local-server/vlm');
+        try {
+          const blocks = await translateImageOnServer(
+            localServerConfigFromSettings(settings),
+            message.image,
+            message.tgt,
+            new AbortController().signal,
+          );
+          return { ok: true, blocks };
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      })().then(sendResponse);
+      return true;
+    }
+
     if (isEngineCapabilitiesRequest(message)) {
       void getEngineCapabilities().then(sendResponse, () => sendResponse(null));
       return true;
@@ -668,6 +691,7 @@ export default defineBackground(() => {
               message.image,
               controller.signal,
               message.inpaint,
+              message.detectOnly === true,
             );
           } catch (error) {
             (globalThis as { console: Console }).console.error('OCR recognition failed:', error);

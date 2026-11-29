@@ -23,6 +23,11 @@ export interface OverlayBlock {
   /** Typical glyph size of the source line, image pixels. */
   lineSize: number;
   text: string;
+  /**
+   * Cover the source lines with a flat color even when the image was inpainted: the eraser
+   * only removed what the OCR detector found, and this block came from elsewhere.
+   */
+  cover?: boolean;
 }
 
 const CJK = /[぀-ヿ㐀-鿿豈-﫿＀-￯가-힯]/u;
@@ -76,12 +81,12 @@ interface Line {
   size: number;
 }
 
-function linesOf(result: OcrResult): Line[] {
+function linesOf(result: OcrResult, requireText: boolean): Line[] {
   const make = (
     items: readonly OcrRegion[],
     orientation: 'horizontal' | 'vertical',
   ): Line | null => {
-    const kept = items.filter((region) => region.text.trim().length > 0);
+    const kept = requireText ? items.filter((region) => region.text.trim().length > 0) : items;
     if (kept.length === 0) return null;
     const rect = unionRect(kept.map((region) => quadRect(region.quad)));
     const text = kept
@@ -108,9 +113,13 @@ function linesOf(result: OcrResult): Line[] {
  * speech bubble as one translation segment, so a sentence broken across lines is translated
  * whole, while separate captions stay separate.
  */
-export function groupBlocks(result: OcrResult): OverlayBlock[] {
+export function groupBlocks(
+  result: OcrResult,
+  options: { requireText?: boolean } = {},
+): OverlayBlock[] {
   const blocks: Array<{ lines: Line[]; box: Rect }> = [];
-  for (const line of linesOf(result)) {
+  // Detection-only results carry geometry without text; keep their regions.
+  for (const line of linesOf(result, options.requireText ?? true)) {
     const vertical = line.orientation === 'vertical';
     const target = blocks.find((block) => {
       const last = block.lines.at(-1)!;
@@ -375,7 +384,7 @@ export function drawOverlay(
     const box = textBox(block, original.width, original.height);
     const background = ringColor(original, block.box);
     const fitted = fitText(translation, box, block.lineSize, measure);
-    if (!drawing.cleaned) {
+    if (!drawing.cleaned || block.cover) {
       context.fillStyle = cssColor(background);
       const pad = Math.max(1, Math.round(block.lineSize * 0.15));
       for (const line of block.lineBoxes) {

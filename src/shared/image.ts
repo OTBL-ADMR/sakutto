@@ -43,3 +43,38 @@ export function isImageCaptureRequest(value: unknown): value is ImageCaptureRequ
     value.rect.height > 0
   );
 }
+
+/** Content → background: ask the local server's vision model to translate one image. */
+export interface ImageVlmRequest {
+  type: 'image:vlm';
+  /** JPEG/PNG data URL of the pixels the content script already read. */
+  image: string;
+  /** Sakutto target language code. */
+  tgt: string;
+}
+
+export interface ImageVlmBlock {
+  /** [y0, x0, y1, x1], normalized to 0-1000. */
+  box: [number, number, number, number] | null;
+  translation: string;
+  text?: string;
+}
+
+export type ImageVlmResponse = { ok: true; blocks: ImageVlmBlock[] } | { ok: false; error: string };
+
+export function isImageVlmRequest(value: unknown): value is ImageVlmRequest {
+  return (
+    isRecord(value) &&
+    value.type === 'image:vlm' &&
+    typeof value.image === 'string' &&
+    /^data:image\/(?:jpeg|png|webp);base64,/u.test(value.image) &&
+    typeof value.tgt === 'string' &&
+    value.tgt.length > 0
+  );
+}
+
+export function isImageVlmResponse(value: unknown): value is ImageVlmResponse {
+  if (!isRecord(value)) return false;
+  if (value.ok === false) return typeof value.error === 'string';
+  return value.ok === true && Array.isArray(value.blocks);
+}

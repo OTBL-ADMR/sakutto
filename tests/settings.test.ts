@@ -64,6 +64,8 @@ function stored(overrides: Partial<Settings> = {}): Settings {
     localServerAllowRemote: false,
     localServerParallel: 8,
     localServerExperimentalAck: false,
+    localServerProtocol: 'pfml3',
+    imageVlm: false,
     translateVideoCaptions: false,
     videoCaptionDisplay: 'bilingual',
     videoCaptionSize: 80,

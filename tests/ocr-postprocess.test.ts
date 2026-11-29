@@ -483,6 +483,25 @@ describe('OCR pipeline', () => {
     expect(result.regions[0]?.recognitionConfidence).toBeCloseTo(0.9, 5);
   });
 
+  it('detect-only returns regions without running the recognizer', async () => {
+    const probabilityMap = mapWithRectangles(32, 32, [
+      { x: 2, y: 2, width: 9, height: 5, score: 0.95 },
+      { x: 20, y: 2, width: 5, height: 20, score: 0.9 },
+    ]);
+    const recognize = vi.fn();
+    const result = await new OcrPipeline({
+      runner: { detect: () => probabilityMap, recognize },
+      dictionary: ['A'],
+      detection: detectionOptions,
+    }).run(rgba(32, 32), undefined, { detectOnly: true });
+
+    expect(recognize).not.toHaveBeenCalled();
+    expect(result.text).toBe('');
+    expect(result.regions).toHaveLength(2);
+    expect(result.regions.every((region) => region.text === '')).toBe(true);
+    expect(result.regions.some((region) => region.vertical)).toBe(true);
+  });
+
   it('rotates tall recognition crops and orders vertical columns right-to-left', async () => {
     const probabilityMap = mapWithRectangles(32, 32, [
       { x: 2, y: 2, width: 5, height: 14, score: 0.95 },

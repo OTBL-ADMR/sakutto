@@ -49,7 +49,7 @@ The extension's own network requests for the built-in engines are the PLaMo and 
 
 Opening a PDF makes one request to the site the PDF tab is already on, asking for the same address the tab is showing, with the cookies that tab already has. That site already served you that file, so it learns nothing new from the request; the extension adds no parameters and sends no body. The file is never passed on to the developer or to any other server.
 
-If you enable a local server, the extension also sends translation requests to the address you set. That process can see the text being translated. The developer does not receive it.
+If you enable a local server, the extension also sends translation requests to the address you set. That process can see the text being translated. The developer does not receive it. If you also turn on image translation with the server's vision model, the image you choose to translate is sent to that same address as a JPEG, so the server can read and translate it; nothing is sent for images you do not translate.
 
 If you installed the extension from the Chrome Web Store or from addons.mozilla.org, the browser may update it. That is the browser's own request, not one this extension makes.
 
@@ -134,7 +134,7 @@ Firefox ではそれらの Chrome の機能は使いません。PLaMo が対応�
 
 PDF を開くときは、その PDF のタブがすでに表示しているサイトへ 1 回だけ、同じアドレスを、そのタブがすでに持っている Cookie 付きで要求します。そのサイトは元々そのファイルを配信しているので、この要求で新たに分かることはありません。拡張機能はパラメータを足さず、本文も送りません。取得したファイルを開発者や他のサーバーへ渡すこともありません。
 
-ローカルサーバーを有効にすると、設定したアドレスへ翻訳リクエストも送ります。そのプロセスは翻訳する文字を見られます。開発者は受け取りません。
+ローカルサーバーを有効にすると、設定したアドレスへ翻訳リクエストも送ります。そのプロセスは翻訳する文字を見られます。開発者は受け取りません。あわせて、画像の翻訳にサーバーの画像対応モデルを使う設定をオンにすると、翻訳を選んだ画像を JPEG として同じアドレスに送り、サーバーがそれを読んで翻訳します。翻訳しない画像は送りません。
 
 Chrome ウェブストアまたは addons.mozilla.org から入れた場合、ブラウザが拡張機能を更新することがあります。それはブラウザ自身の通信で、この拡張機能が行うものではありません。
 

@@ -84,6 +84,7 @@ function config(url: string, overrides: Partial<LocalServerConfig> = {}): LocalS
     timeoutMs: 5_000,
     allowRemote: false,
     parallel: 4,
+    protocol: 'pfml3',
     ...overrides,
   };
 }

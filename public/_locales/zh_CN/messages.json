@@ -1940,5 +1940,29 @@
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."
+  },
+  "localServerProtocolLabel": {
+    "message": "Request format",
+    "description": "Local server settings: localServerProtocolLabel"
+  },
+  "localServerProtocolPfml3": {
+    "message": "PLaMo (raw prompt to /v1/completions)",
+    "description": "Local server settings: localServerProtocolPfml3"
+  },
+  "localServerProtocolChat": {
+    "message": "Chat model such as Gemma or Qwen (/v1/chat/completions)",
+    "description": "Local server settings: localServerProtocolChat"
+  },
+  "localServerProtocolHelp": {
+    "message": "Choose the chat format to translate with a general model the server already runs. Sakutto sends a plain translation instruction and turns thinking off where the model supports it.",
+    "description": "Local server settings: localServerProtocolHelp"
+  },
+  "localServerImageVlm": {
+    "message": "Translate images with this server’s vision model",
+    "description": "Local server settings: localServerImageVlm"
+  },
+  "localServerImageVlmHelp": {
+    "message": "Needs the chat format and a server started with a vision projector (for llama-server, --mmproj). The model reads and translates the image while Sakutto’s OCR detector finds exactly where the text is. If the server cannot answer, image translation falls back to OCR.",
+    "description": "Local server settings: localServerImageVlmHelp"
   }
 }

@@ -6,6 +6,7 @@ import {
   PP_OCR_REC_NORMALIZATION,
   preprocessDetection,
   preprocessRecognition,
+  quadDimensions,
   type DetectionPreprocessOptions,
   type RecognitionPreprocessOptions,
 } from './image';
@@ -63,7 +64,15 @@ export class OcrPipeline {
     this.#config = config;
   }
 
-  async run(image: ImageDataLike, signal?: AbortSignal): Promise<OcrResult> {
+  /**
+   * `detectOnly` returns the detected text regions with empty text: callers that read the text
+   * another way (a vision model) only need where it is, and skip every recognizer run.
+   */
+  async run(
+    image: ImageDataLike,
+    signal?: AbortSignal,
+    options: { detectOnly?: boolean } = {},
+  ): Promise<OcrResult> {
     throwIfOcrAborted(signal);
     const yieldBetweenRuns = this.#config.yieldBetweenRuns ?? yieldToEventLoop;
     const phaseStart = performance.now();
@@ -86,6 +95,21 @@ export class OcrPipeline {
       transform: detectionInput.transform,
     });
     mark('decode-boxes', boxesStart);
+    if (options.detectOnly) {
+      const verticalRatio = this.#config.detection?.verticalRatio ?? 1.5;
+      const regions = detections.map((detection) => {
+        const size = quadDimensions(detection.quad);
+        return {
+          ...detection,
+          vertical: size.height > size.width * verticalRatio,
+          text: '',
+          recognitionConfidence: 0,
+          symbolScores: [] as number[],
+        };
+      });
+      const lines = groupReadingLines(regions, this.#config.readingOrder);
+      return { regions: lines.flatMap((line) => line.items), lines, text: '' };
+    }
     const recognizeStart = performance.now();
 
     const regions = [];

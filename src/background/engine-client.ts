@@ -442,6 +442,7 @@ export class EngineClient {
     image: OcrRecognizeRequest['image'],
     signal: AbortSignal,
     inpaint?: InpaintModelId,
+    detectOnly = false,
   ): Promise<OcrResult> {
     const requestId = createRequestId();
     const cancel = (): void => this.sendRaw({ type: 'ocr-cancel', requestId });
@@ -461,6 +462,7 @@ export class EngineClient {
           tier,
           image,
           ...(inpaint ? { inpaint } : {}),
+          ...(detectOnly ? { detectOnly: true } : {}),
         } satisfies OcrRecognizeRequest,
         ocrRecognitionTimeoutMs(tier, inpaint),
       );
@@ -863,6 +865,7 @@ function sourceSetPayload(settings: Settings): Omit<SourceSetRequest, 'requestId
       timeoutMs: settings.localServerTimeoutMs,
       allowRemote: settings.localServerAllowRemote,
       parallel: settings.localServerParallel,
+      protocol: settings.localServerProtocol,
     },
   };
 }

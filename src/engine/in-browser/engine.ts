@@ -37,8 +37,11 @@ import type { LlamaRuntime } from './runtime';
 
 export interface InBrowserEngineOptions {
   config?: Partial<PlanConfig>;
-  /** How the loaded model expects prompts. Defaults to PLaMo's PFML3. */
-  promptFormat?: PromptFormat;
+  /**
+   * How the loaded model expects prompts. Defaults to PLaMo's PFML3. A function is read per
+   * request, for a local server whose protocol can change in Settings.
+   */
+  promptFormat?: PromptFormat | (() => PromptFormat);
   contextTokens?: number;
   scheduler?: JobScheduler;
   /** CPU runtime used to retry one broken WebGPU piece without leaving the GPU session. */
@@ -134,7 +137,7 @@ export class InBrowserEngine implements IdentifiedEngine {
   readonly kind = 'plamo' as const;
 
   private readonly runtime: LlamaRuntime;
-  private readonly promptFormat: PromptFormat;
+  private readonly promptFormatOption: PromptFormat | (() => PromptFormat);
   private readonly config: PlanConfig;
   private readonly contextTokens: number;
   private readonly scheduler: JobScheduler;
@@ -144,7 +147,7 @@ export class InBrowserEngine implements IdentifiedEngine {
 
   constructor(runtime: LlamaRuntime, options: InBrowserEngineOptions = {}) {
     this.runtime = runtime;
-    this.promptFormat = options.promptFormat ?? 'pfml3';
+    this.promptFormatOption = options.promptFormat ?? 'pfml3';
     this.config = { ...DEFAULT_PLAN_CONFIG, ...options.config };
     this.contextTokens = options.contextTokens ?? CONTEXT_TOKENS;
     this.loadRetryRuntime = options.loadRetryRuntime;
@@ -617,6 +620,11 @@ export class InBrowserEngine implements IdentifiedEngine {
         ...(failed ? { error: true } : {}),
       };
     }
+  }
+
+  private get promptFormat(): PromptFormat {
+    const option = this.promptFormatOption;
+    return typeof option === 'function' ? option() : option;
   }
 
   /** The target code the loaded model's prompt names, or '' when it cannot produce it. */
