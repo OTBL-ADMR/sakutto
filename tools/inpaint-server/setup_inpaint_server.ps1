@@ -51,10 +51,16 @@ if (-not (Test-Path '.venv\Scripts\python.exe')) {
   Invoke-Candidate $python @('-m', 'venv', '.venv')
 }
 $venvPython = Join-Path $here '.venv\Scripts\python.exe'
-& $venvPython -m pip install --upgrade pip | Out-Null
+# pip writes notices to stderr; Windows PowerShell would turn them into terminating
+# errors under 'Stop', so native calls run under 'Continue' and are checked by exit code.
+$ErrorActionPreference = 'Continue'
+& $venvPython -m pip install --quiet --upgrade pip
 # onnxruntime-directml replaces onnxruntime; never install both.
-& $venvPython -m pip uninstall -y onnxruntime 2>$null | Out-Null
+$plain = & $venvPython -c "import importlib.metadata as m; print(any((d.metadata['Name'] or '').lower() == 'onnxruntime' for d in m.distributions()))"
+if ($plain -eq 'True') { & $venvPython -m pip uninstall -y onnxruntime | Out-Null }
 & $venvPython -m pip install --upgrade onnxruntime-directml numpy pillow
+if ($LASTEXITCODE -ne 0) { throw 'pip install failed.' }
+$ErrorActionPreference = 'Stop'
 
 New-Item -ItemType Directory -Force -Path 'models' | Out-Null
 foreach ($model in $models) {
