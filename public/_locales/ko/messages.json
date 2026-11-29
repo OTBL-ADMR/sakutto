@@ -1996,5 +1996,13 @@
   "localServerImageVlmHelp": {
     "message": "채팅 형식과, 비전 프로젝터를 붙여 띄운 서버가 필요합니다(llama-server는 --mmproj). 모델이 이미지를 읽고 번역하고, Sakutto의 OCR 탐지기가 글자의 정확한 위치를 잡습니다. 서버가 응답하지 못하면 OCR 번역으로 돌아갑니다.",
     "description": "Local server settings: localServerImageVlmHelp"
+  },
+  "localServerImageVlmMatchSource": {
+    "message": "원문 대조로 위치 맞추기",
+    "description": "Local server settings: localServerImageVlmMatchSource"
+  },
+  "localServerImageVlmMatchSourceHelp": {
+    "message": "모델이 원문도 함께 돌려주고 OCR이 각 줄을 읽어서, 모델의 박스가 어긋나도 번역을 원래 줄에 붙입니다. 응답이 길어지고 OCR 인식이 더해져서 느려집니다.",
+    "description": "Local server settings: localServerImageVlmMatchSourceHelp"
   }
 }

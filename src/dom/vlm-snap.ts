@@ -19,6 +19,8 @@ export interface SnappedBlocks {
   unclaimed: Rect[];
   /** Correction applied to the model's boxes (identity when they already fit). */
   fit: { x: AxisMap; y: AxisMap };
+  /** Detected lines placed by matching their text to the model's source text. */
+  matchedByText: number;
 }
 
 function intersection(a: Rect, b: Rect): number {
@@ -202,6 +204,66 @@ export function alignVlmBoxes(
   return after >= before + 0.08 && after >= before * 1.15 ? { x, y } : identity;
 }
 
+/** Letters and digits only, width-folded and lower-cased, for comparing readings. */
+export function comparable(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function grams(text: string): Set<string> {
+  const chars = [...text];
+  if (chars.length < 2) return new Set(chars);
+  const result = new Set<string>();
+  for (let index = 0; index + 1 < chars.length; index++) {
+    result.add(chars[index]! + chars[index + 1]!);
+  }
+  return result;
+}
+
+/** Share of the line's character pairs found in the source text (OCR slips cost a few). */
+export function containment(line: string, source: string): number {
+  const own = grams(comparable(line));
+  if (own.size === 0) return 0;
+  const other = grams(comparable(source));
+  let found = 0;
+  for (const gram of own) if (other.has(gram)) found += 1;
+  return found / own.size;
+}
+
+/**
+ * Line index → model block index, for lines whose recognized text clearly belongs to one
+ * model block's source. When the same text appears twice (two identical captions), the
+ * nearer model box wins.
+ */
+export function matchByText(
+  lines: readonly OverlayBlock[],
+  vlm: readonly ImageVlmBlock[],
+  boxes: readonly (Rect | null)[],
+): Map<number, number> {
+  const owner = new Map<number, number>();
+  lines.forEach((line, index) => {
+    if (comparable(line.text).length === 0) return;
+    const scores = vlm.map((item) => (item.text ? containment(line.text, item.text) : 0));
+    const top = Math.max(0, ...scores);
+    if (top < 0.5) return;
+    let best = -1;
+    let bestGap = Number.POSITIVE_INFINITY;
+    scores.forEach((score, vlmIndex) => {
+      if (score < top - 0.05) return;
+      const box = boxes[vlmIndex];
+      const distance = box ? gap(line.box, box) : Number.POSITIVE_INFINITY / 2;
+      if (best < 0 || distance < bestGap) {
+        best = vlmIndex;
+        bestGap = distance;
+      }
+    });
+    if (best >= 0) owner.set(index, best);
+  });
+  return owner;
+}
+
 export function snapVlmBlocks(
   vlm: readonly ImageVlmBlock[],
   detection: OcrResult | null,
@@ -221,11 +283,25 @@ export function snapVlmBlocks(
         box,
         lineBoxes: [box],
         lineSize: vertical ? box.width : box.height,
-        text: '',
+        text: region.text ?? '',
       },
     ];
   });
   const raw = vlm.map((block) => (block.box ? vlmBoxToRect(block.box, width, height) : null));
+  const fitted = alignVlmBoxes(
+    raw,
+    detected.map((block) => block.box),
+    width,
+    height,
+  );
+  // First, by content: when OCR read the lines and the model gave its source text, a line
+  // belongs to the block whose source contains it, wherever the model put its box.
+  const textOwner = matchByText(
+    detected,
+    vlm,
+    raw.map((box) => (box ? clampRect(mapRect(box, fitted.x, fitted.y), width, height) : null)),
+  );
+  const textMatched = new Set(textOwner.values());
   const claim = (fit: { x: AxisMap; y: AxisMap }) => {
     const boxes = raw.map((box) =>
       box ? clampRect(mapRect(box, fit.x, fit.y), width, height) : null,
@@ -247,6 +323,7 @@ export function snapVlmBlocks(
     );
     const owner = new Map<number, number>();
     detected.forEach((block, index) => {
+      if (textOwner.has(index)) return;
       const near = pad(
         block.box,
         Math.min(block.box.width, block.box.height) * 0.5,
@@ -258,7 +335,8 @@ export function snapVlmBlocks(
       let best = -1;
       let bestScore = 0;
       reach.forEach((candidate, vlmIndex) => {
-        if (!candidate) return;
+        // A block placed by its text does not also take lines by position.
+        if (!candidate || textMatched.has(vlmIndex)) return;
         const score = intersection(candidate, near) / area;
         // A block barely grazed by the reach (a signature under a bubble) is not this one's.
         if (score >= 0.3 && score > bestScore) {
@@ -272,14 +350,8 @@ export function snapVlmBlocks(
   };
   // The correction is only returned when it lines the text up clearly better; counting
   // claimed blocks instead would favour wrong claims (every block claims something).
-  const { fit, boxes, owner } = claim(
-    alignVlmBoxes(
-      raw,
-      detected.map((block) => block.box),
-      width,
-      height,
-    ),
-  );
+  const { fit, boxes, owner } = claim(fitted);
+  for (const [index, vlmIndex] of textOwner) owner.set(index, vlmIndex);
 
   // Second pass: a line no reach covered well enough joins the nearest model block when it
   // sits right next to it (the last lines of a list, a caption the model placed a little
@@ -362,5 +434,5 @@ export function snapVlmBlocks(
     }
   });
   const unclaimed = detected.filter((_, index) => !owner.has(index)).map((entry) => entry.box);
-  return { blocks, translations, unclaimed, fit };
+  return { blocks, translations, unclaimed, fit, matchedByText: textOwner.size };
 }

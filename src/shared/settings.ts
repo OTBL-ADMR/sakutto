@@ -364,6 +364,12 @@ export interface Settings {
    */
   imageVlm: boolean;
   /**
+   * With `imageVlm`: the model also returns each block's source text and OCR reads the lines,
+   * so translations are placed by matching text rather than trusting the model's boxes.
+   * Slower (longer reply, full OCR) but placement no longer depends on the model's geometry.
+   */
+  imageVlmMatchSource: boolean;
+  /**
    * When true, captions on the current page are translated on the device after the
    * content script is present. Off by default: this is the first slice (YouTube
    * on-demand tracks and HTML5 `textTracks`).
@@ -437,6 +443,7 @@ export type SettingsPatch = Partial<
     | 'localServerExperimentalAck'
     | 'localServerProtocol'
     | 'imageVlm'
+    | 'imageVlmMatchSource'
     | 'translateVideoCaptions'
     | 'videoCaptionDisplay'
     | 'videoCaptionSize'
@@ -487,6 +494,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   localServerParallel: DEFAULT_LOCAL_SERVER_PARALLEL,
   localServerProtocol: 'pfml3',
   imageVlm: false,
+  imageVlmMatchSource: false,
   localServerExperimentalAck: false,
   translateVideoCaptions: false,
   videoCaptionDisplay: 'bilingual',
@@ -569,6 +577,7 @@ export function normalizeSettings(value: unknown, uiLanguage: string): Settings 
     localServerExperimentalAck: value.localServerExperimentalAck === true,
     localServerProtocol: value.localServerProtocol === 'chat' ? 'chat' : 'pfml3',
     imageVlm: value.imageVlm === true,
+    imageVlmMatchSource: value.imageVlmMatchSource === true,
     translateVideoCaptions: value.translateVideoCaptions === true,
     videoCaptionDisplay: value.videoCaptionDisplay === 'replace' ? 'replace' : 'bilingual',
     videoCaptionSize: normalizeVideoCaptionSize(value.videoCaptionSize),

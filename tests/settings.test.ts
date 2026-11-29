@@ -67,6 +67,7 @@ function stored(overrides: Partial<Settings> = {}): Settings {
     localServerExperimentalAck: false,
     localServerProtocol: 'pfml3',
     imageVlm: false,
+    imageVlmMatchSource: false,
     translateVideoCaptions: false,
     videoCaptionDisplay: 'bilingual',
     videoCaptionSize: 80,

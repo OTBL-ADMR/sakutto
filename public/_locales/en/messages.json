@@ -2006,5 +2006,13 @@
   "localServerImageVlmHelp": {
     "message": "Needs the chat format and a server started with a vision projector (for llama-server, --mmproj). The model reads and translates the image while Sakutto’s OCR detector finds exactly where the text is. If the server cannot answer, image translation falls back to OCR.",
     "description": "Local server settings: localServerImageVlmHelp"
+  },
+  "localServerImageVlmMatchSource": {
+    "message": "Place translations by matching the source text",
+    "description": "Local server settings: localServerImageVlmMatchSource"
+  },
+  "localServerImageVlmMatchSourceHelp": {
+    "message": "The model also returns the original text and OCR reads each line, so every translation lands on the line it came from even when the model's boxes are off. Slower: a longer reply and full OCR.",
+    "description": "Local server settings: localServerImageVlmMatchSourceHelp"
   }
 }

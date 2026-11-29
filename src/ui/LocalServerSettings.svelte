@@ -368,6 +368,19 @@
         <span>{t('localServerImageVlm')}</span>
       </label>
       <p class="help">{t('localServerImageVlmHelp')}</p>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={settings.imageVlmMatchSource}
+          disabled={!settings.imageVlm}
+          onchange={(event) =>
+            void onUpdate({
+              imageVlmMatchSource: (event.currentTarget as HTMLInputElement).checked,
+            })}
+        />
+        <span>{t('localServerImageVlmMatchSource')}</span>
+      </label>
+      <p class="help">{t('localServerImageVlmMatchSourceHelp')}</p>
 
       <details class="advanced">
         <summary>{t('localServerAdvanced')}</summary>

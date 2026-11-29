@@ -2005,5 +2005,13 @@
   "localServerImageVlmHelp": {
     "message": "チャット形式と、画像用プロジェクターを読み込んだサーバーが必要です（llama-server では --mmproj）。モデルが画像を読んで翻訳し、Sakutto の OCR 検出器が文字の正確な位置を求めます。サーバーが応答しないときは OCR での翻訳に戻ります。",
     "description": "Local server settings: localServerImageVlmHelp"
+  },
+  "localServerImageVlmMatchSource": {
+    "message": "原文の照合で位置を合わせる",
+    "description": "Local server settings: localServerImageVlmMatchSource"
+  },
+  "localServerImageVlmMatchSourceHelp": {
+    "message": "モデルが原文も返し、OCR が各行を読むので、モデルの枠がずれても訳文を元の行に置きます。応答が長くなり OCR 認識も加わるため遅くなります。",
+    "description": "Local server settings: localServerImageVlmMatchSourceHelp"
   }
 }

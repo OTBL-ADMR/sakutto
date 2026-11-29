@@ -445,6 +445,8 @@ export default defineBackground(() => {
             message.image,
             message.tgt,
             new AbortController().signal,
+            fetch,
+            settings.imageVlmMatchSource,
           );
           return { ok: true, blocks };
         } catch (error) {

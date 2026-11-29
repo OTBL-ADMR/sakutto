@@ -75,6 +75,7 @@ export async function translateImageOnServer(
   target: string,
   signal: AbortSignal,
   fetchImpl: LocalServerFetch = fetch,
+  withSource = false,
 ): Promise<VlmBlock[]> {
   const content = await postChatOnServer(
     config,
@@ -84,7 +85,7 @@ export async function translateImageOnServer(
           role: 'user',
           content: [
             { type: 'image_url', image_url: { url: imageDataUrl } },
-            { type: 'text', text: vlmPrompt(target, false) },
+            { type: 'text', text: vlmPrompt(target, withSource) },
           ],
         },
       ],

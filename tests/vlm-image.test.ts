@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { alignVlmBoxes, snapVlmBlocks, vlmBoxToRect } from '@/dom/vlm-snap';
+import { alignVlmBoxes, containment, snapVlmBlocks, vlmBoxToRect } from '@/dom/vlm-snap';
 import {
   chatBody,
   completeOnServer,
@@ -38,9 +38,12 @@ function quad(x: number, y: number, width: number, height: number): OcrQuad {
   ];
 }
 
-function detection(rects: Array<[number, number, number, number]>): OcrResult {
-  const regions: OcrRegion[] = rects.map(([x, y, w, h]) => ({
-    text: '',
+function detection(
+  rects: Array<[number, number, number, number]>,
+  texts: readonly string[] = [],
+): OcrResult {
+  const regions: OcrRegion[] = rects.map(([x, y, w, h], index) => ({
+    text: texts[index] ?? '',
     quad: quad(x, y, w, h),
     confidence: 1,
     recognitionConfidence: 0,
@@ -307,6 +310,80 @@ describe('snapVlmBlocks', () => {
     expect(left('vlm-4')).toBeGreaterThan(460);
     expect(left('vlm-5')).toBeGreaterThan(600);
     expect(byId.get('vlm-6')!.lineBoxes).toHaveLength(5);
+  });
+
+  it('places by source text when the model pairs a box with the wrong block', () => {
+    // OCR readings of the chart lines (one slip: 選訳 for 選択), in CHART_LINES order.
+    const texts = [
+      'MPLAB IDE',
+      'を起動',
+      '図13',
+      '開発手順',
+      'プログラムを書く',
+      'アセンブル',
+      'PICライタで',
+      'ブレッドボードで',
+      '(アセンブリ言語',
+      '(ビルド)',
+      '書き込み',
+      '動作テスト',
+      'またはC言語)',
+      'エディタを用いて書く',
+      'MPLAB IDEのメニュー',
+      'MPLAB IDEのメニュー',
+      'MOVLW ×××',
+      'から選訳してボタンを',
+      'から選択してボタンを',
+      'MOVWF ×××',
+      '押す',
+      '押す',
+      'VTFSS ×××',
+      'エラーが出た場合',
+      'GOTO ×××',
+      'プログラムの変更修正の場合',
+    ];
+    // The list's box sits where the assemble menu is, and the other way round.
+    const vlm = [
+      {
+        box: [175, 165, 315, 345] as [number, number, number, number],
+        text: 'プログラムを書く(アセンブリ言語またはC言語)',
+        translation: '프로그램',
+      },
+      {
+        box: [560, 370, 900, 555] as [number, number, number, number],
+        text: 'エディタを用いて書く MOVLW ××× MOVWF ××× VTFSS ××× GOTO ×××',
+        translation: '에디터',
+      },
+      {
+        box: [560, 165, 760, 345] as [number, number, number, number],
+        text: 'MPLAB IDEのメニューから選択してボタンを押す',
+        translation: '메뉴',
+      },
+      {
+        box: [560, 600, 760, 780] as [number, number, number, number],
+        text: 'MPLAB IDEのメニューから選択してボタンを押す',
+        translation: '메뉴',
+      },
+    ];
+    const snapped = snapVlmBlocks(
+      vlm,
+      detection(
+        CHART_LINES.map(([x0, y0, x1, y1]) => [x0, y0, x1 - x0, y1 - y0]),
+        texts,
+      ),
+      754,
+      247,
+    );
+    const lefts = (id: string) =>
+      snapped.blocks.find((block) => block.id === id)!.lineBoxes.map((line) => line.x);
+    // The list is in the left column (x≈126), the menu in the middle one (x≈279).
+    expect(lefts('vlm-1')).toHaveLength(5);
+    expect(Math.max(...lefts('vlm-1'))).toBeLessThan(140);
+    expect(lefts('vlm-2').every((x) => x > 270 && x < 300)).toBe(true);
+    expect(lefts('vlm-0')).toHaveLength(3);
+    expect(
+      containment('から選訳してボタンを', 'MPLAB IDEのメニューから選択してボタンを押す'),
+    ).toBeGreaterThan(0.6);
   });
 
   it('keeps a model-only block with padding and a flat cover', () => {
