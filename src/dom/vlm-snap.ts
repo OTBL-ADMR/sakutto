@@ -1,6 +1,6 @@
 import type { ImageVlmBlock } from '@/shared/image';
 import type { OcrResult } from '@/engine/ocr/types';
-import { groupBlocks, unionRect, type OverlayBlock, type Rect } from './image-overlay';
+import { quadRect, unionRect, type OverlayBlock, type Rect } from './image-overlay';
 
 /**
  * Joins a vision model's reading of an image with the OCR detector's geometry.
@@ -66,8 +66,8 @@ function cluster<T extends { box: Rect; lineSize: number }>(claimed: T[]): T[] {
 }
 
 function clampRect(rect: Rect, width: number, height: number): Rect {
-  const x0 = Math.max(0, rect.x);
-  const y0 = Math.max(0, rect.y);
+  const x0 = Math.min(width, Math.max(0, rect.x));
+  const y0 = Math.min(height, Math.max(0, rect.y));
   const x1 = Math.min(width, rect.x + rect.width);
   const y1 = Math.min(height, rect.y + rect.height);
   return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
@@ -208,7 +208,23 @@ export function snapVlmBlocks(
   width: number,
   height: number,
 ): SnappedBlocks {
-  const detected = detection ? groupBlocks(detection, { requireText: false }) : [];
+  // Claim line by line: grouping first would join text the model reads as separate
+  // blocks (a box's caption and the list under it) and hand both to one of them.
+  const detected: OverlayBlock[] = (detection?.regions ?? []).flatMap((region, index) => {
+    const box = quadRect(region.quad);
+    if (!(box.width > 0 && box.height > 0)) return [];
+    const vertical = region.vertical === true;
+    return [
+      {
+        id: 'line-' + String(index),
+        orientation: vertical ? ('vertical' as const) : ('horizontal' as const),
+        box,
+        lineBoxes: [box],
+        lineSize: vertical ? box.width : box.height,
+        text: '',
+      },
+    ];
+  });
   const raw = vlm.map((block) => (block.box ? vlmBoxToRect(block.box, width, height) : null));
   const identity = { x: { scale: 1, offset: 0 }, y: { scale: 1, offset: 0 } };
   const claim = (fit: { x: AxisMap; y: AxisMap }) => {
@@ -264,8 +280,34 @@ export function snapVlmBlocks(
       height,
     ),
   );
-  // The correction must give more model blocks detector support, or it is not used.
-  const { fit, boxes, owner } = corrected.supported > plain.supported ? corrected : plain;
+  // The correction (already a clearly better text overlap) must not cost detector support.
+  const { fit, boxes, owner } = corrected.supported >= plain.supported ? corrected : plain;
+
+  // Second pass: a line no reach covered well enough joins the nearest model block when it
+  // sits right next to it (the last lines of a list, a caption the model placed a little
+  // off). Distance counts to the corrected box, the box as read, and the lines it claimed.
+  const claimedGeometry = raw.map((_, vlmIndex) => {
+    const lines = detected.filter((_, index) => owner.get(index) === vlmIndex);
+    return lines.length > 0 ? unionRect(lines.map((line) => line.box)) : null;
+  });
+  detected.forEach((line, index) => {
+    if (owner.has(index)) return;
+    let best = -1;
+    let bestGap = Number.POSITIVE_INFINITY;
+    raw.forEach((box, vlmIndex) => {
+      const candidates = [box, boxes[vlmIndex], claimedGeometry[vlmIndex]].filter(
+        (rect): rect is Rect => rect !== null && rect !== undefined && rect.height > 0,
+      );
+      for (const rect of candidates) {
+        const distance = gap(line.box, rect);
+        if (distance < bestGap) {
+          bestGap = distance;
+          best = vlmIndex;
+        }
+      }
+    });
+    if (best >= 0 && bestGap <= line.lineSize * 1.2) owner.set(index, best);
+  });
 
   const thickness = detected.map((block) => block.lineSize).sort((a, b) => a - b);
   const typicalLine =
@@ -288,7 +330,7 @@ export function snapVlmBlocks(
         id,
         orientation: mine[0]!.orientation,
         // Keep the model's box too: the detector can miss decorative glyphs of a title.
-        box: box ? unionRect([geometry, box]) : geometry,
+        box: box && box.width > 1 && box.height > 1 ? unionRect([geometry, box]) : geometry,
         lineBoxes: mine.flatMap((entry) => entry.lineBoxes),
         lineSize: sizes[Math.floor(sizes.length / 2)]!,
         text: item.text ?? '',

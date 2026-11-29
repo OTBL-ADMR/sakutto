@@ -241,6 +241,67 @@ describe('snapVlmBlocks', () => {
     expect(alignVlmBoxes(exact, exact, width, height).y).toEqual({ scale: 1, offset: 0 });
   });
 
+  it('snaps a real diagram reading whose boxes drift and whose lists the detector joins', () => {
+    // Gemma 4 on a 754x247 flow chart: rows of boxes too high and squeezed, and a box
+    // caption sitting right above its list (the detector reads them as one paragraph).
+    const boxes: Array<[number, number, number, number]> = [
+      [11, 413, 73, 633],
+      [175, 244, 315, 415],
+      [175, 437, 315, 584],
+      [175, 633, 315, 781],
+      [175, 804, 315, 952],
+      [175, 11, 315, 188],
+      [343, 244, 483, 415],
+      [343, 437, 483, 584],
+      [343, 633, 483, 781],
+      [511, 437, 551, 584],
+      [835, 744, 875, 988],
+    ];
+    const lines: Array<[number, number, number, number]> = [
+      [14, 73, 98, 94],
+      [13, 94, 67, 118],
+      [300, 3, 379, 28],
+      [370, 3, 466, 29],
+      [134, 59, 252, 84],
+      [315, 71, 392, 93],
+      [468, 71, 555, 93],
+      [609, 71, 726, 92],
+      [135, 83, 250, 105],
+      [314, 93, 382, 116],
+      [468, 93, 535, 115],
+      [608, 93, 684, 115],
+      [135, 105, 241, 127],
+      [127, 140, 258, 158],
+      [279, 140, 411, 157],
+      [437, 140, 563, 157],
+      [126, 154, 223, 174],
+      [280, 155, 414, 173],
+      [437, 155, 572, 173],
+      [126, 170, 220, 190],
+      [278, 170, 310, 190],
+      [434, 170, 470, 190],
+      [126, 187, 208, 205],
+      [370, 192, 479, 213],
+      [126, 202, 208, 220],
+      [532, 229, 705, 247],
+    ];
+    const snapped = snapVlmBlocks(
+      boxes.map((box, index) => ({ box, translation: String(index) })),
+      detection(lines.map(([x0, y0, x1, y1]) => [x0, y0, x1 - x0, y1 - y0])),
+      754,
+      247,
+    );
+    expect(snapped.blocks.filter((block) => block.cover === true)).toHaveLength(0);
+    expect(snapped.unclaimed).toHaveLength(0);
+    const byId = new Map(snapped.blocks.map((block) => [block.id, block]));
+    // The box caption and the list under it stay apart.
+    expect(byId.get('vlm-1')!.lineBoxes).toHaveLength(3);
+    expect(byId.get('vlm-6')!.lineBoxes).toHaveLength(5);
+    for (const block of snapped.blocks) {
+      expect(block.box.y + block.box.height).toBeLessThanOrEqual(247);
+    }
+  });
+
   it('keeps a model-only block with padding and a flat cover', () => {
     const vlm = [
       { box: [10, 300, 50, 600] as [number, number, number, number], translation: '짠!' },

@@ -32,7 +32,7 @@ export interface OverlayBlock {
 
 const CJK = /[぀-ヿ㐀-鿿豈-﫿＀-￯가-힯]/u;
 
-function quadRect(quad: OcrQuad): Rect {
+export function quadRect(quad: OcrQuad): Rect {
   const xs = quad.map((point) => point.x);
   const ys = quad.map((point) => point.y);
   const x = Math.min(...xs);
