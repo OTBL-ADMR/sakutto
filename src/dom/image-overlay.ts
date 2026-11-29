@@ -230,7 +230,8 @@ export function fitText(
 ): FittedText {
   const spacing = options.lineHeight ?? 1.18;
   const minSize = Math.max(5, options.minSize ?? Math.min(12, sourceSize * 0.5));
-  let size = Math.max(minSize, Math.min(sourceSize * 1.05, box.height / spacing));
+  // Never larger than the source text: a translation should read like the original.
+  let size = Math.max(minSize, Math.min(sourceSize, box.height / spacing));
   for (;;) {
     const lines = wrap(text, size, box.width, measure);
     const fits =
@@ -615,6 +616,16 @@ type Context2D = Pick<
   | 'textAlign'
 >;
 
+/**
+ * Font size matching the source glyphs. Detector boxes are grown around the ink (the DB
+ * unclip), so a line box is about a quarter taller than the glyphs in it.
+ */
+export const GLYPH_TO_LINE_BOX = 0.78;
+
+function glyphSize(block: OverlayBlock): number {
+  return block.lineSize * GLYPH_TO_LINE_BOX;
+}
+
 /** Where and how one block's translation is drawn, worked out once per image. */
 export interface OverlayLayout {
   block: OverlayBlock;
@@ -665,9 +676,9 @@ export function layoutOverlay(
       ? { grown: block.box, widest: null }
       : bubbleBoxes(original, block, background);
     const fitIn = (rect: Rect): FittedText => {
-      const first = fitText(translation, rect, block.lineSize, measure);
+      const first = fitText(translation, rect, glyphSize(block), measure);
       return first.overflow
-        ? fitText(translation, rect, block.lineSize, measure, { minSize: 5 })
+        ? fitText(translation, rect, glyphSize(block), measure, { minSize: 5 })
         : first;
     };
     const size = (fit: FittedText): number => (fit.overflow ? 0 : fit.fontSize);

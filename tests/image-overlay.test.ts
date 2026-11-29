@@ -108,7 +108,7 @@ describe('text fitting', () => {
 
   it('keeps the source size when the translation fits, and shrinks when it does not', () => {
     const roomy = fitText('짧다', { width: 300, height: 40 }, 20, mono);
-    expect(roomy.fontSize).toBeCloseTo(21, 0);
+    expect(roomy.fontSize).toBe(20);
     expect(roomy.lines).toEqual(['짧다']);
 
     const tight = fitText(

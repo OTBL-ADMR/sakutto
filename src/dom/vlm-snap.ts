@@ -267,6 +267,9 @@ export function snapVlmBlocks(
   // The correction must give more model blocks detector support, or it is not used.
   const { fit, boxes, owner } = corrected.supported > plain.supported ? corrected : plain;
 
+  const thickness = detected.map((block) => block.lineSize).sort((a, b) => a - b);
+  const typicalLine =
+    thickness.length > 0 ? thickness[Math.floor(thickness.length / 2)]! : Number.POSITIVE_INFINITY;
   const blocks: OverlayBlock[] = [];
   const translations = new Map<string, string>();
   vlm.forEach((item, vlmIndex) => {
@@ -304,7 +307,11 @@ export function snapVlmBlocks(
         orientation: vertical ? 'vertical' : 'horizontal',
         box: padded,
         lineBoxes: [padded],
-        lineSize: Math.max(8, ((vertical ? box.width : box.height) / lines) * 0.85),
+        // Text elsewhere in the image is the better guide to size: model boxes are loose.
+        lineSize: Math.max(
+          8,
+          Math.min(((vertical ? box.width : box.height) / lines) * 0.85, typicalLine),
+        ),
         text: item.text ?? '',
         cover: true,
       };
