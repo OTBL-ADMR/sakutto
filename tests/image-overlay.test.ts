@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  bubbleBoxes,
   drawOverlay,
   fitText,
   groupBlocks,
@@ -150,6 +151,91 @@ describe('background sampling', () => {
     });
     expect(inkFor({ r: 250, g: 250, b: 240 })).toBe('#111111');
     expect(inkFor({ r: 20, g: 40, b: 120 })).toBe('#ffffff');
+  });
+});
+
+/**
+ * A white ellipse bubble with a dark outline on a mid-gray page, a thin dark line (a fork)
+ * crossing its inside, and a dark "glyph" column in the middle.
+ */
+function bubbleImage() {
+  const width = 200;
+  const height = 200;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const cx = 100;
+  const cy = 100;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const d = ((x - cx) / 80) ** 2 + ((y - cy) / 60) ** 2;
+      let color = d < 0.9 ? 250 : d < 1.05 ? 20 : 140;
+      if (d < 0.9 && Math.abs(x - y) <= 1) color = 30;
+      if (x >= 94 && x < 106 && y >= 70 && y < 130 && y % 12 < 8) color = 10;
+      data.set([color, color, color, 255], (y * width + x) * 4);
+    }
+  }
+  return { width, height, data };
+}
+
+describe('speech bubble bounds', () => {
+  const image = bubbleImage();
+  const [block] = groupBlocks(result([region('縦', 94, 70, 12, 60, true)], true));
+
+  it('grows past the source text and a thin inner line but stays inside the outline', () => {
+    const { grown, widest } = bubbleBoxes(image, block!, ringColor(image, block!.box));
+    for (const rect of [grown, widest!]) {
+      // Every corner lies inside the ellipse.
+      for (const [x, y] of [
+        [rect.x, rect.y],
+        [rect.x + rect.width, rect.y],
+        [rect.x, rect.y + rect.height],
+        [rect.x + rect.width, rect.y + rect.height],
+      ]) {
+        expect(((x! - 100) / 80) ** 2 + ((y! - 100) / 60) ** 2).toBeLessThan(0.9);
+      }
+    }
+    expect(widest!.width).toBeGreaterThan(60);
+    expect(grown.width).toBeGreaterThan(30);
+  });
+
+  it('shrinks or cuts a long translation rather than drawing past the bubble', () => {
+    const fillText = vi.fn();
+    const ctx = {
+      putImageData: vi.fn(),
+      fillRect: vi.fn(),
+      fillText,
+      strokeText: vi.fn(),
+      measureText: vi.fn((text: string) => ({ width: [...text].length * 6 })),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: 'miter',
+      font: '',
+      textBaseline: 'alphabetic',
+      textAlign: 'start',
+    };
+    let size = 0;
+    Object.defineProperty(ctx, 'font', {
+      set(value: string) {
+        size = Number(/([\d.]+)px/.exec(value)?.[1] ?? 0);
+      },
+      get: () => `${String(size)}px sans-serif`,
+    });
+    ctx.measureText = vi.fn((text: string) => ({ width: [...text].length * size * 0.6 }));
+    drawOverlay(ctx as never, {} as ImageData, image, {
+      blocks: [block!],
+      translations: new Map([[block!.id, '아주 긴 번역문 '.repeat(60)]]),
+      cleaned: true,
+      fontFamily: 'sans-serif',
+    });
+    expect(fillText).toHaveBeenCalled();
+    for (const [text, x, y] of fillText.mock.calls as [string, number, number][]) {
+      const half = (([...text].length * size * 0.6) as number) / 2;
+      for (const px of [x - half, x + half]) {
+        expect(((px - 100) / 80) ** 2 + ((y - 100) / 60) ** 2).toBeLessThan(1);
+      }
+    }
+    const last = fillText.mock.calls.at(-1)![0] as string;
+    expect(last.endsWith('…')).toBe(true);
   });
 });
 

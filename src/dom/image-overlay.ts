@@ -229,7 +229,7 @@ export function fitText(
   options: { minSize?: number; lineHeight?: number } = {},
 ): FittedText {
   const spacing = options.lineHeight ?? 1.18;
-  const minSize = Math.max(6, options.minSize ?? Math.min(12, sourceSize * 0.5));
+  const minSize = Math.max(5, options.minSize ?? Math.min(12, sourceSize * 0.5));
   let size = Math.max(minSize, Math.min(sourceSize * 1.05, box.height / spacing));
   for (;;) {
     const lines = wrap(text, size, box.width, measure);
@@ -278,6 +278,260 @@ export interface Rgb {
   r: number;
   g: number;
   b: number;
+}
+
+/** Morphological closing of a 0/1 mask with a square of the given radius, in place. */
+function close(mask: Uint8Array, width: number, height: number, radius: number): void {
+  const stride = width + 1;
+  const sum = new Uint32Array(stride * (height + 1));
+  const integrate = (): void => {
+    for (let y = 0; y < height; y++) {
+      let row = 0;
+      for (let x = 0; x < width; x++) {
+        row += mask[y * width + x]!;
+        sum[(y + 1) * stride + (x + 1)] = sum[y * stride + (x + 1)]! + row;
+      }
+    }
+  };
+  const count = (x: number, y: number): [number, number] => {
+    const ax = Math.max(0, x - radius);
+    const ay = Math.max(0, y - radius);
+    const bx = Math.min(width, x + radius + 1);
+    const by = Math.min(height, y + radius + 1);
+    const total =
+      sum[by * stride + bx]! -
+      sum[ay * stride + bx]! -
+      sum[by * stride + ax]! +
+      sum[ay * stride + ax]!;
+    return [total, (bx - ax) * (by - ay)];
+  };
+  integrate();
+  const grown = new Uint8Array(mask.length);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) grown[y * width + x] = count(x, y)[0] > 0 ? 1 : 0;
+  }
+  mask.set(grown);
+  integrate();
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [total, area] = count(x, y);
+      grown[y * width + x] = total === area ? 1 : 0;
+    }
+  }
+  mask.set(grown);
+}
+
+/**
+ * Where a translation may be drawn without leaving its speech bubble.
+ *
+ * Pixels close to the background color sampled right around the source glyphs count as
+ * "inside". A flood fill from those pixels within the source lines stops at the bubble's
+ * outline. Two candidate boxes come out of that region: the source text area grown one strip at
+ * a time while each strip stays inside, and the largest rectangle inside the region that still
+ * covers the centre of the text. The caller keeps whichever lets the translation be larger.
+ * Text on an open background (no outline) only grows within a bounded window.
+ */
+export interface BubbleBoxes {
+  grown: Rect;
+  widest: Rect | null;
+}
+
+export function bubbleBoxes(
+  image: ImageDataLike,
+  block: OverlayBlock,
+  background: Rgb,
+  tolerance = 30,
+): BubbleBoxes {
+  const W = image.width;
+  const H = image.height;
+  const limit = textBox(block, W, H);
+  const span = Math.max(block.box.width, block.box.height);
+  const x0 = Math.max(0, Math.floor(Math.min(limit.x, block.box.x) - span * 0.25));
+  const y0 = Math.max(0, Math.floor(Math.min(limit.y, block.box.y) - span * 0.25));
+  const x1 = Math.min(
+    W,
+    Math.ceil(Math.max(limit.x + limit.width, block.box.x + block.box.width) + span * 0.25),
+  );
+  const y1 = Math.min(
+    H,
+    Math.ceil(Math.max(limit.y + limit.height, block.box.y + block.box.height) + span * 0.25),
+  );
+  const ww = x1 - x0;
+  const wh = y1 - y0;
+  if (ww < 2 || wh < 2 || block.lineBoxes.length === 0) return { grown: limit, widest: null };
+
+  const pad = Math.max(1, Math.round(block.lineSize * 0.15));
+  const lines = block.lineBoxes.map((line) => ({
+    x0: Math.max(x0, Math.floor(line.x - pad)),
+    y0: Math.max(y0, Math.floor(line.y - pad)),
+    x1: Math.min(x1, Math.ceil(line.x + line.width + pad)),
+    y1: Math.min(y1, Math.ceil(line.y + line.height + pad)),
+  }));
+  const passable = new Uint8Array(ww * wh);
+  for (let y = 0; y < wh; y++) {
+    for (let x = 0; x < ww; x++) {
+      const o = ((y + y0) * W + (x + x0)) * 4;
+      const d = Math.max(
+        Math.abs(image.data[o]! - background.r),
+        Math.abs(image.data[o + 1]! - background.g),
+        Math.abs(image.data[o + 2]! - background.b),
+      );
+      if (d <= tolerance) passable[y * ww + x] = 1;
+    }
+  }
+  // Glyph strokes stay walls: marking whole line boxes passable would cut a door in an
+  // outline that a line box touches. The fill flows around glyphs instead.
+  const region = new Uint8Array(ww * wh);
+  const queue = new Int32Array(ww * wh);
+  let head = 0;
+  let tail = 0;
+  for (const line of lines) {
+    for (let y = line.y0; y < line.y1; y++) {
+      for (let x = line.x0; x < line.x1; x++) {
+        const i = (y - y0) * ww + (x - x0);
+        if (passable[i] && !region[i]) {
+          region[i] = 1;
+          queue[tail++] = i;
+        }
+      }
+    }
+  }
+  while (head < tail) {
+    const i = queue[head++]!;
+    const x = i % ww;
+    const y = (i - x) / ww;
+    if (x > 0 && passable[i - 1] && !region[i - 1]) {
+      region[i - 1] = 1;
+      queue[tail++] = i - 1;
+    }
+    if (x < ww - 1 && passable[i + 1] && !region[i + 1]) {
+      region[i + 1] = 1;
+      queue[tail++] = i + 1;
+    }
+    if (y > 0 && passable[i - ww] && !region[i - ww]) {
+      region[i - ww] = 1;
+      queue[tail++] = i - ww;
+    }
+    if (y < wh - 1 && passable[i + ww] && !region[i + ww]) {
+      region[i + ww] = 1;
+      queue[tail++] = i + ww;
+    }
+  }
+  // The source text itself is drawn over (covered or erased): count it as inside.
+  for (const line of lines) {
+    for (let y = line.y0; y < line.y1; y++) {
+      region.fill(1, (y - y0) * ww + (line.x0 - x0), (y - y0) * ww + (line.x1 - x0));
+    }
+  }
+
+  // Thin lines drawn inside a bubble (a hand, a fork, speed lines) would stop the box
+  // short. A closing fills gaps narrower than a few pixels without crossing the outline:
+  // what lies beyond it was never reached by the fill, so erosion takes it back.
+  close(region, ww, wh, Math.max(1, Math.round(block.lineSize * 0.08)));
+
+  const stride = ww + 1;
+  const sum = new Uint32Array(stride * (wh + 1));
+  for (let y = 0; y < wh; y++) {
+    let row = 0;
+    for (let x = 0; x < ww; x++) {
+      row += region[y * ww + x]!;
+      sum[(y + 1) * stride + (x + 1)] = sum[y * stride + (x + 1)]! + row;
+    }
+  }
+  const filled = (ax: number, ay: number, bx: number, by: number): number => {
+    const area = (bx - ax) * (by - ay);
+    if (area <= 0) return 1;
+    const total =
+      sum[by * stride + bx]! -
+      sum[ay * stride + bx]! -
+      sum[by * stride + ax]! +
+      sum[ay * stride + ax]!;
+    return total / area;
+  };
+
+  let left = Math.min(...lines.map((l) => l.x0)) - x0;
+  let top = Math.min(...lines.map((l) => l.y0)) - y0;
+  let right = Math.max(...lines.map((l) => l.x1)) - x0;
+  let bottom = Math.max(...lines.map((l) => l.y1)) - y0;
+  const cx = Math.floor((left + right) / 2);
+  const cy = Math.floor((top + bottom) / 2);
+  const step = Math.max(1, Math.round(span / 120));
+  const enough = 0.97;
+  for (let grew = true; grew;) {
+    grew = false;
+    if (left - step >= 0 && filled(left - step, top, left, bottom) >= enough) {
+      left -= step;
+      grew = true;
+    }
+    if (right + step <= ww && filled(right, top, right + step, bottom) >= enough) {
+      right += step;
+      grew = true;
+    }
+    if (top - step >= 0 && filled(left, top - step, right, top) >= enough) {
+      top -= step;
+      grew = true;
+    }
+    if (bottom + step <= wh && filled(left, bottom, right, bottom + step) >= enough) {
+      bottom += step;
+      grew = true;
+    }
+  }
+  // Keep a little air between the text and the outline.
+  const inset = (r: { left: number; top: number; right: number; bottom: number }): Rect => {
+    const margin = Math.max(1, Math.round(Math.min(r.right - r.left, r.bottom - r.top) * 0.04));
+    return {
+      x: x0 + r.left + margin,
+      y: y0 + r.top + margin,
+      width: Math.max(1, r.right - r.left - margin * 2),
+      height: Math.max(1, r.bottom - r.top - margin * 2),
+    };
+  };
+  const grown = inset({ left, top, right, bottom });
+
+  // Largest all-inside rectangle covering the text centre (largest rectangle in a histogram,
+  // one histogram per row).
+  const heights = new Int32Array(ww);
+  const stack = new Int32Array(ww + 1);
+  let best: { left: number; top: number; right: number; bottom: number } | null = null;
+  let bestArea = 0;
+  for (let y = 0; y < wh; y++) {
+    for (let x = 0; x < ww; x++) heights[x] = region[y * ww + x] ? heights[x]! + 1 : 0;
+    if (y < cy) continue;
+    let depth = 0;
+    for (let x = 0; x <= ww; x++) {
+      const h = x < ww ? heights[x]! : 0;
+      while (depth > 0 && heights[stack[depth - 1]!]! >= h) {
+        const height = heights[stack[--depth]!]!;
+        const start = depth > 0 ? stack[depth - 1]! + 1 : 0;
+        const area = height * (x - start);
+        if (area > bestArea && start <= cx && cx < x && y - height + 1 <= cy) {
+          bestArea = area;
+          best = { left: start, top: y - height + 1, right: x, bottom: y + 1 };
+        }
+      }
+      stack[depth++] = x;
+    }
+  }
+  return { grown, widest: best ? inset(best) : null };
+}
+
+/** The grown box alone; see `bubbleBoxes`. */
+export function bubbleBox(
+  image: ImageDataLike,
+  block: OverlayBlock,
+  background: Rgb,
+  tolerance = 30,
+): Rect {
+  return bubbleBoxes(image, block, background, tolerance).grown;
+}
+
+/** Drops lines that do not fit the box height, ending the last kept one with an ellipsis. */
+function truncateToHeight(fitted: FittedText, height: number): FittedText {
+  const maxLines = Math.max(1, Math.floor(height / fitted.lineHeight));
+  if (fitted.lines.length <= maxLines) return fitted;
+  const lines = fitted.lines.slice(0, maxLines);
+  lines[maxLines - 1] = lines[maxLines - 1]!.replace(/.?$/u, '…');
+  return { ...fitted, lines };
 }
 
 function median(values: number[]): number {
@@ -381,9 +635,31 @@ export function drawOverlay(
   for (const block of drawing.blocks) {
     const translation = drawing.translations.get(block.id)?.trim();
     if (!translation) continue;
-    const box = textBox(block, original.width, original.height);
-    const background = ringColor(original, block.box);
-    const fitted = fitText(translation, box, block.lineSize, measure);
+    // Sample the background right around the glyphs: around the whole block it can fall
+    // outside the bubble (a dark shirt under a pale bubble).
+    const background = ringColor(
+      original,
+      block.lineBoxes.length > 0 ? unionRect(block.lineBoxes) : block.box,
+    );
+    // Stay inside the speech bubble: shrink before spilling over its outline.
+    const candidates = bubbleBoxes(original, block, background);
+    const fitIn = (rect: Rect): FittedText => {
+      const first = fitText(translation, rect, block.lineSize, measure);
+      return first.overflow
+        ? fitText(translation, rect, block.lineSize, measure, { minSize: 5 })
+        : first;
+    };
+    const size = (fit: FittedText): number => (fit.overflow ? 0 : fit.fontSize);
+    let box = candidates.grown;
+    let fitted = fitIn(box);
+    if (candidates.widest) {
+      const other = fitIn(candidates.widest);
+      if (size(other) > size(fitted)) {
+        box = candidates.widest;
+        fitted = other;
+      }
+    }
+    if (fitted.overflow) fitted = truncateToHeight(fitted, box.height);
     if (!drawing.cleaned || block.cover) {
       context.fillStyle = cssColor(background);
       const pad = Math.max(1, Math.round(block.lineSize * 0.15));
@@ -392,11 +668,6 @@ export function drawOverlay(
       }
     }
     const textHeight = fitted.lines.length * fitted.lineHeight;
-    if (fitted.overflow) {
-      // Overflowing text spills past the cover; give it its own backing so it stays legible.
-      context.fillStyle = cssColor(background);
-      context.fillRect(box.x, box.y, box.width, Math.max(box.height, textHeight));
-    }
     const top = box.y + Math.max(0, (box.height - textHeight) / 2);
     const ink = inkFor(background);
     context.font = font(fitted.fontSize);

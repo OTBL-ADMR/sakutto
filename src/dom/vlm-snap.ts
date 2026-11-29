@@ -25,6 +25,44 @@ function intersection(a: Rect, b: Rect): number {
   return Math.max(0, dx) * Math.max(0, dy);
 }
 
+/** Empty space between two rectangles (0 when they touch or overlap). */
+function gap(a: Rect, b: Rect): number {
+  const dx = Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.width, b.x + b.width));
+  const dy = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.height, b.y + b.height));
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * Keeps the claimed detector blocks that sit together: a model box generously reaching down a
+ * column also reaches marks well below the bubble (a signature). Grows a cluster from the
+ * largest block, adding blocks within a line or so of it.
+ */
+function cluster<T extends { box: Rect; lineSize: number }>(claimed: T[]): T[] {
+  if (claimed.length < 2) return claimed;
+  const sizes = claimed.map((entry) => entry.lineSize).sort((a, b) => a - b);
+  const reach = sizes[Math.floor(sizes.length / 2)]! * 1.5;
+  const area = (rect: Rect): number => rect.width * rect.height;
+  let seed = 0;
+  claimed.forEach((entry, index) => {
+    if (area(entry.box) > area(claimed[seed]!.box)) seed = index;
+  });
+  const kept = new Set([seed]);
+  for (let added = true; added;) {
+    added = false;
+    claimed.forEach((entry, index) => {
+      if (kept.has(index)) return;
+      for (const other of kept) {
+        if (gap(entry.box, claimed[other]!.box) <= reach) {
+          kept.add(index);
+          added = true;
+          return;
+        }
+      }
+    });
+  }
+  return claimed.filter((_, index) => kept.has(index));
+}
+
 function clampRect(rect: Rect, width: number, height: number): Rect {
   const x0 = Math.max(0, rect.x);
   const y0 = Math.max(0, rect.y);
@@ -114,7 +152,11 @@ export function snapVlmBlocks(
   const blocks: OverlayBlock[] = [];
   const translations = new Map<string, string>();
   vlm.forEach((item, vlmIndex) => {
-    const mine = detected.filter((_, index) => owner.get(index) === vlmIndex);
+    const claimed = detected.filter((_, index) => owner.get(index) === vlmIndex);
+    const mine = cluster(claimed);
+    for (const stray of claimed) {
+      if (!mine.includes(stray)) owner.delete(detected.indexOf(stray));
+    }
     const box = boxes[vlmIndex] ?? null;
     const id = 'vlm-' + String(vlmIndex);
     let block: OverlayBlock | null = null;

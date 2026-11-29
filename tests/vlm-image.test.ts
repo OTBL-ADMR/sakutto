@@ -179,6 +179,19 @@ describe('snapVlmBlocks', () => {
     expect(snapped.unclaimed).toHaveLength(1);
   });
 
+  it('leaves out a small mark the reach catches well below the column', () => {
+    const vlm = [
+      { box: [100, 100, 450, 160] as [number, number, number, number], translation: '세로' },
+    ];
+    const det = detection([
+      [110, 210, 40, 690], // the column, ending at y=900
+      [120, 1150, 30, 15], // a mark under the bubble, still inside the model's reach
+    ]);
+    const snapped = snapVlmBlocks(vlm, det, W, H);
+    expect(snapped.blocks[0]!.lineBoxes).toHaveLength(1);
+    expect(snapped.unclaimed).toEqual([{ x: 120, y: 1150, width: 30, height: 15 }]);
+  });
+
   it('keeps a model-only block with padding and a flat cover', () => {
     const vlm = [
       { box: [10, 300, 50, 600] as [number, number, number, number], translation: '짠!' },
