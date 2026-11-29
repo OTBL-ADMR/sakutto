@@ -17,6 +17,8 @@ export interface SnappedBlocks {
   translations: Map<string, string>;
   /** Detector blocks no model block claimed (signatures, stray marks). */
   unclaimed: Rect[];
+  /** Correction applied to the model's boxes (identity when they already fit). */
+  fit: { x: AxisMap; y: AxisMap };
 }
 
 function intersection(a: Rect, b: Rect): number {
@@ -107,12 +109,6 @@ export interface AxisMap {
   offset: number;
 }
 
-function iou(a: Rect, b: Rect): number {
-  const shared = intersection(a, b);
-  if (shared <= 0) return 0;
-  return shared / (a.width * a.height + b.width * b.height - shared);
-}
-
 function mapRect(rect: Rect, x: AxisMap, y: AxisMap): Rect {
   return {
     x: rect.x * x.scale + x.offset,
@@ -137,30 +133,64 @@ export function alignVlmBoxes(
 ): { x: AxisMap; y: AxisMap } {
   const identity = { x: { scale: 1, offset: 0 }, y: { scale: 1, offset: 0 } };
   const present = boxes.filter((box): box is Rect => box !== null);
-  if (present.length < 2 || detected.length < 2) return identity;
+  if (present.length < 2 || detected.length < 2 || width < 2 || height < 2) return identity;
+  // Compare where text is, not box against box: one model box often spans several
+  // detected lines. Both sides are painted on a coarse grid and scored by Dice overlap.
+  const grid = 96;
+  const cellW = width / grid;
+  const cellH = height / grid;
+  const paint = (mask: Uint8Array, rect: Rect): void => {
+    const x0 = Math.max(0, Math.floor(rect.x / cellW));
+    const y0 = Math.max(0, Math.floor(rect.y / cellH));
+    const x1 = Math.min(grid, Math.ceil((rect.x + rect.width) / cellW));
+    const y1 = Math.min(grid, Math.ceil((rect.y + rect.height) / cellH));
+    for (let y = y0; y < y1; y++) mask.fill(1, y * grid + x0, y * grid + Math.max(x0, x1));
+  };
+  const text = new Uint8Array(grid * grid);
+  for (const rect of detected) paint(text, rect);
+  let textCells = 0;
+  for (const cell of text) textCells += cell;
+  const mask = new Uint8Array(grid * grid);
   const score = (x: AxisMap, y: AxisMap): number => {
-    let total = 0;
-    for (const box of present) {
-      const mapped = mapRect(box, x, y);
-      let best = 0;
-      for (const target of detected) best = Math.max(best, iou(mapped, target));
-      total += best;
+    mask.fill(0);
+    for (const box of present) paint(mask, mapRect(box, x, y));
+    let shared = 0;
+    let cells = 0;
+    for (let index = 0; index < mask.length; index++) {
+      if (!mask[index]) continue;
+      cells += 1;
+      shared += text[index]!;
     }
-    return total;
+    return cells + textCells > 0 ? (2 * shared) / (cells + textCells) : 0;
   };
   const search = (fixed: AxisMap, axis: 'x' | 'y', size: number, start: AxisMap): AxisMap => {
+    const value = (candidate: AxisMap): number =>
+      axis === 'x' ? score(candidate, fixed) : score(fixed, candidate);
     let best = start;
-    let bestScore = axis === 'x' ? score(start, fixed) : score(fixed, start);
-    for (let scale = 0.7; scale <= 1.4001; scale += 0.02) {
-      for (let shift = -0.25; shift <= 0.2501; shift += 0.005) {
-        const candidate = { scale, offset: shift * size };
-        const value = axis === 'x' ? score(candidate, fixed) : score(fixed, candidate);
-        if (value > bestScore + 1e-9) {
-          best = candidate;
-          bestScore = value;
+    let bestScore = value(start);
+    const sweep = (scales: number[], shifts: number[]): void => {
+      for (const scale of scales) {
+        for (const shift of shifts) {
+          const candidate = { scale, offset: shift * size };
+          const result = value(candidate);
+          if (result > bestScore + 1e-9) {
+            best = candidate;
+            bestScore = result;
+          }
         }
       }
-    }
+    };
+    const range = (from: number, to: number, step: number): number[] => {
+      const values: number[] = [];
+      for (let v = from; v <= to + 1e-9; v += step) values.push(Math.round(v * 1e4) / 1e4);
+      return values;
+    };
+    sweep(range(0.7, 1.4, 0.04), range(-0.25, 0.25, 0.02));
+    const coarse = best;
+    sweep(
+      range(coarse.scale - 0.04, coarse.scale + 0.04, 0.01),
+      range(coarse.offset / size - 0.02, coarse.offset / size + 0.02, 0.0025),
+    );
     return best;
   };
   let y = search(identity.x, 'y', height, identity.y);
@@ -169,9 +199,7 @@ export function alignVlmBoxes(
   const before = score(identity.x, identity.y);
   const after = score(x, y);
   // Only a clear improvement: a well-placed reading must not drift.
-  return after >= before * 1.2 && after - before >= 0.3 * present.length * 0.5
-    ? { x, y }
-    : identity;
+  return after >= before + 0.08 && after >= before * 1.15 ? { x, y } : identity;
 }
 
 export function snapVlmBlocks(
@@ -279,5 +307,5 @@ export function snapVlmBlocks(
     }
   });
   const unclaimed = detected.filter((_, index) => !owner.has(index)).map((entry) => entry.box);
-  return { blocks, translations, unclaimed };
+  return { blocks, translations, unclaimed, fit };
 }

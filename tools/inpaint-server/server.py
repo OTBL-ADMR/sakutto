@@ -446,7 +446,7 @@ def make_handler(service: Service, port: int):
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--model", choices=sorted(MODEL_FILES), default="lama")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, help="default 8765, or the next free fallback")
     parser.add_argument("--host", default="127.0.0.1", choices=["127.0.0.1", "::1", "localhost"])
     parser.add_argument("--models-dir", type=Path, default=HERE / "models")
     parser.add_argument(
@@ -475,8 +475,33 @@ def main(argv: Sequence[str] | None = None) -> int:
             address_family = socket.AF_INET6
 
         server_class = V6
-    httpd = server_class((args.host, args.port), make_handler(service, args.port))
-    print(f"[inpaint] listening on http://{args.host}:{args.port}", flush=True)
+    # Windows reserves port ranges for Hyper-V/WSL (`netsh interface ipv4 show
+    # excludedportrange protocol=tcp`); binding inside one fails with WinError 10013.
+    ports = [args.port] if args.port else [8765, 18765, 28765, 38765]
+    httpd = None
+    for port in ports:
+        try:
+            httpd = server_class((args.host, port), make_handler(service, port))
+            break
+        except OSError as error:
+            print(f"[inpaint] port {port} is unavailable ({describe(error)})", file=sys.stderr, flush=True)
+    if httpd is None:
+        print(
+            "[inpaint] No port could be opened. Another copy may already be running, or Windows "
+            "reserves these ports: check `netsh interface ipv4 show excludedportrange "
+            "protocol=tcp` and start with --port <free port>.",
+            file=sys.stderr,
+        )
+        return 1
+    port = httpd.server_address[1]
+    host = f"[{args.host}]" if ":" in args.host else args.host
+    print(f"[inpaint] listening on http://{host}:{port}", flush=True)
+    if port != 8765:
+        print(
+            f"[inpaint] Not the default port: set http://{host}:{port} as the text-removal "
+            "server address in Sakutto settings.",
+            flush=True,
+        )
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

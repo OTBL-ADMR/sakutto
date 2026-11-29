@@ -1231,6 +1231,17 @@ export class ImageTranslationController {
     if (job.inPlace && job.placement) {
       try {
         const snapped = snapVlmBlocks(blocks, detection, job.pixels.width, job.pixels.height);
+        const covers = snapped.blocks.filter((block) => block.cover === true).length;
+        // For anyone checking why a translation landed where it did.
+        (globalThis as { console: Console }).console.info(
+          `[Sakutto] vision model: ${String(blocks.length)} blocks, detector ` +
+            `${detection ? String(detection.regions.length) + ' areas' : 'failed'}, ` +
+            `${String(snapped.blocks.length - covers)} snapped, ${String(covers)} without ` +
+            `detector support, box fit y*${snapped.fit.y.scale.toFixed(2)}` +
+            `${snapped.fit.y.offset >= 0 ? '+' : ''}${snapped.fit.y.offset.toFixed(0)} ` +
+            `x*${snapped.fit.x.scale.toFixed(2)}` +
+            `${snapped.fit.x.offset >= 0 ? '+' : ''}${snapped.fit.x.offset.toFixed(0)}`,
+        );
         if (snapped.blocks.length > 0) {
           this.showOverlay(job.pixels, snapped.blocks, snapped.translations, job.placement);
         }
