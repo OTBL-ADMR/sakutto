@@ -1892,5 +1892,49 @@
   "onboardingOcrReady": {
     "message": "OCR 모델: 이미 이 기기에 저장됨",
     "description": "OCR line of the onboarding download status, shown when the OCR model is already stored."
+  },
+  "imageInPlaceShowOriginal": {
+    "message": "원문 보기",
+    "description": "Image panel toggle that hides the in-place translation layer."
+  },
+  "imageInPlaceShowTranslation": {
+    "message": "번역 보기",
+    "description": "Image panel toggle that shows the in-place translation layer again."
+  },
+  "imageInpaintMissing": {
+    "message": "원문 지우기 모델이 없어 배경색으로 덮었습니다. 설정에서 받을 수 있습니다.",
+    "description": "Image panel note when the selected text-removal model is not downloaded."
+  },
+  "imageInpaintFailed": {
+    "message": "원문을 지우지 못해 배경색으로 덮었습니다.",
+    "description": "Image panel note when text removal failed and a flat cover was used."
+  },
+  "imageInPlaceHeading": {
+    "message": "이미지 제자리 번역 (실험적)",
+    "description": "Settings heading for in-place image translation."
+  },
+  "imageInPlaceDescription": {
+    "message": "인식한 글자 자리에 번역문을 바로 그립니다. 원하면 이 기기에서 실행되는 작은 모델로 원문 글자를 먼저 지울 수 있습니다.",
+    "description": "Settings description for in-place image translation."
+  },
+  "imageInPlaceToggle": {
+    "message": "이미지 위에 번역문 그리기",
+    "description": "Settings checkbox that enables in-place image translation."
+  },
+  "imageInpaintLabel": {
+    "message": "원문 지우기",
+    "description": "Settings label for the text-removal model choice."
+  },
+  "imageInpaintOff": {
+    "message": "끄기 (배경색으로 덮기)",
+    "description": "Text-removal choice that uses a flat background-color cover."
+  },
+  "imageInpaintMigan": {
+    "message": "MI-GAN (빠름)",
+    "description": "Text-removal model choice: MI-GAN."
+  },
+  "imageInpaintLama": {
+    "message": "LaMa (더 자연스러움)",
+    "description": "Text-removal model choice: LaMa."
   }
 }

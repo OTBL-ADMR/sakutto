@@ -894,6 +894,7 @@ export class EngineHost {
             request.tier,
             decodeOcrImage(request.image),
             controller?.signal,
+            request.inpaint,
           );
           this.respond(port, request.requestId, result);
           return;

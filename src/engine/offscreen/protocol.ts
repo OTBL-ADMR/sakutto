@@ -1,6 +1,11 @@
 import { EngineError, isEngineErrorCode, type EngineErrorCode } from '../errors';
 import { isModelId, type ModelId } from '../model/catalog';
-import { isOcrTier, type OcrTier } from '../ocr/catalog';
+import { isOcrAssetId, isOcrTier, type OcrAssetId, type OcrTier } from '../ocr/catalog';
+import {
+  INPAINT_EXTRA_TIMEOUT_MS,
+  isInpaintModelId,
+  type InpaintModelId,
+} from '../inpaint/catalog';
 import type { AssetStatus } from '../model/asset';
 import { isTranslationChunk } from '../types';
 import type {
@@ -44,8 +49,9 @@ export const OCR_RECOGNITION_TIMEOUT_MS = 60_000;
 /** High tier measures ~214 s/page on the same scan with the larger detector/recognizer. */
 export const OCR_HIGH_RECOGNITION_TIMEOUT_MS = 240_000;
 /** The caller's bound must follow the tier it actually asked the host to run. */
-export function ocrRecognitionTimeoutMs(tier: OcrTier): number {
-  return tier === 'high' ? OCR_HIGH_RECOGNITION_TIMEOUT_MS : OCR_RECOGNITION_TIMEOUT_MS;
+export function ocrRecognitionTimeoutMs(tier: OcrTier, inpaint?: InpaintModelId): number {
+  const base = tier === 'high' ? OCR_HIGH_RECOGNITION_TIMEOUT_MS : OCR_RECOGNITION_TIMEOUT_MS;
+  return inpaint ? base + INPAINT_EXTRA_TIMEOUT_MS : base;
 }
 /**
  * Local page/UI safety net for the tier actually requested. It sits above the matching host
@@ -212,6 +218,8 @@ export interface OcrRecognizeRequest {
   requestId: string;
   tier: OcrTier;
   image: OcrImagePayload;
+  /** Also return the image with the recognized text removed by this model. */
+  inpaint?: InpaintModelId;
 }
 
 export interface OcrCancelRequest {
@@ -223,19 +231,19 @@ export interface OcrCancelRequest {
 export interface OcrStatusRequest {
   type: 'ocr-status';
   requestId: string;
-  tier: OcrTier;
+  tier: OcrAssetId;
 }
 
 export interface OcrDownloadRequest {
   type: 'ocr-download';
   requestId: string;
-  tier: OcrTier;
+  tier: OcrAssetId;
 }
 
 export interface OcrDeleteRequest {
   type: 'ocr-delete';
   requestId: string;
-  tier: OcrTier;
+  tier: OcrAssetId;
 }
 
 export interface CacheClearRequest {
@@ -369,7 +377,7 @@ export interface ModelProgressEvent {
 export interface OcrProgressEvent {
   type: 'ocr-progress';
   requestId: string;
-  status: AssetStatus<OcrTier>;
+  status: AssetStatus<OcrAssetId>;
 }
 
 export interface ResponseEvent {
@@ -548,8 +556,8 @@ function isOcrImagePayload(value: unknown): value is OcrImagePayload {
   );
 }
 
-function isAssetStatus(value: unknown): value is AssetStatus<OcrTier> {
-  if (!isRecord(value) || !isOcrTier(value.id)) return false;
+function isAssetStatus(value: unknown): value is AssetStatus<OcrAssetId> {
+  if (!isRecord(value) || !isOcrAssetId(value.id)) return false;
   if (
     typeof value.state !== 'string' ||
     ![
@@ -600,11 +608,15 @@ export function isEngineHostRequest(value: unknown): value is EngineHostRequest 
     case 'model-status':
       return isModelId(value.modelId);
     case 'ocr-recognize':
-      return isOcrTier(value.tier) && isOcrImagePayload(value.image);
+      return (
+        isOcrTier(value.tier) &&
+        isOcrImagePayload(value.image) &&
+        (value.inpaint === undefined || isInpaintModelId(value.inpaint))
+      );
     case 'ocr-status':
     case 'ocr-download':
     case 'ocr-delete':
-      return isOcrTier(value.tier);
+      return isOcrAssetId(value.tier);
     case 'cache-clear':
     case 'benchmark':
       return true;

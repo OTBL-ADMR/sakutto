@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isOcrStatus } from '@/shared/ocr';
   import { onMount, tick } from 'svelte';
   import { browser } from 'wxt/browser';
   import { ocrReadyToRetry } from '@/background/ocr-readiness';
@@ -450,6 +451,8 @@
         // when a finished download first makes recognition possible; waiting only for `loaded`
         // left pages that failed while the bundle was missing stuck untranslated whenever no
         // recognition ran to warm the runtime afterwards.
+        // Text-removal models share this channel; a reader only cares about OCR tiers.
+        if (!isOcrStatus(message.status)) return;
         reader?.updateOcrDownload(message.status);
         if (ocrReadyToRetry(message.status)) reader?.retryOcr();
         return;

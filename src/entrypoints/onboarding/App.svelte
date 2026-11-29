@@ -4,7 +4,7 @@
   import { DEFAULT_MODEL_ID, HIGH_QUALITY_MODEL_ID, getModel } from '@/engine/model/catalog';
   import { DEFAULT_OCR_TIER, OCR_TIER_CATALOG, type OcrTier } from '@/engine/ocr/catalog';
   import type { AssetStatus } from '@/engine/model/asset';
-  import { combinedSetupProgress } from '@/shared/ocr';
+  import { combinedSetupProgress, isOcrStatus } from '@/shared/ocr';
   import { FOLDER_PERMISSION_ERROR } from '@/engine/model/folder-permission';
   import {
     emptySharedFolderStatus,
@@ -641,7 +641,8 @@
     disposed = false;
     const onMessage = (message: unknown) => {
       if (isOcrProgressMessage(message)) {
-        applyOcrStatus(message.status);
+        // Text-removal models share this channel; onboarding only tracks the OCR tier.
+        if (isOcrStatus(message.status)) applyOcrStatus(message.status);
         return;
       }
       if (!isModelProgressMessage(message)) return;
@@ -701,7 +702,7 @@
       .then(() => Promise.all([requestModelInspect(DEFAULT_MODEL_ID), requestOcrInspect(ocrTier)]))
       .then(([status, ocrStatus]) => {
         if (status) applyStatus(status);
-        if (ocrStatus) applyOcrStatus(ocrStatus);
+        if (ocrStatus && isOcrStatus(ocrStatus)) applyOcrStatus(ocrStatus);
         updateCombinedProgress();
       })
       .catch(() => undefined);

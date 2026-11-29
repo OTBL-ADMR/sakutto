@@ -1901,5 +1901,49 @@
   "onboardingOcrReady": {
     "message": "OCRモデル：取得済み",
     "description": "OCR line of the onboarding download status, shown when the OCR model is already stored."
+  },
+  "imageInPlaceShowOriginal": {
+    "message": "原文を表示",
+    "description": "Image panel toggle that hides the in-place translation layer."
+  },
+  "imageInPlaceShowTranslation": {
+    "message": "訳文を表示",
+    "description": "Image panel toggle that shows the in-place translation layer again."
+  },
+  "imageInpaintMissing": {
+    "message": "文字消去モデルがないため、原文を背景色で覆いました。設定からダウンロードできます。",
+    "description": "Image panel note when the selected text-removal model is not downloaded."
+  },
+  "imageInpaintFailed": {
+    "message": "原文を消去できなかったため、背景色で覆いました。",
+    "description": "Image panel note when text removal failed and a flat cover was used."
+  },
+  "imageInPlaceHeading": {
+    "message": "画像のその場翻訳（実験的）",
+    "description": "Settings heading for in-place image translation."
+  },
+  "imageInPlaceDescription": {
+    "message": "認識した文字の位置に訳文を描きます。端末内で動く小さなモデルで、先に原文の文字を消すこともできます。",
+    "description": "Settings description for in-place image translation."
+  },
+  "imageInPlaceToggle": {
+    "message": "画像の上に訳文を描く",
+    "description": "Settings checkbox that enables in-place image translation."
+  },
+  "imageInpaintLabel": {
+    "message": "原文の消去",
+    "description": "Settings label for the text-removal model choice."
+  },
+  "imageInpaintOff": {
+    "message": "オフ（背景色で覆う）",
+    "description": "Text-removal choice that uses a flat background-color cover."
+  },
+  "imageInpaintMigan": {
+    "message": "MI-GAN（高速）",
+    "description": "Text-removal model choice: MI-GAN."
+  },
+  "imageInpaintLama": {
+    "message": "LaMa（より自然）",
+    "description": "Text-removal model choice: LaMa."
   }
 }

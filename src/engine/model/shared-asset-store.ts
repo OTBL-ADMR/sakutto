@@ -1,4 +1,5 @@
-import { OCR_MODEL_CATALOG, isOcrTier } from '@/engine/ocr/catalog';
+import { OCR_MODEL_CATALOG, isOcrAssetId, isOcrTier } from '@/engine/ocr/catalog';
+import { INPAINT_CATALOG, isInpaintModelId } from '@/engine/inpaint/catalog';
 import { folderPermissionError } from '../errors';
 import { OpfsModelFileStore } from './file-store';
 import type { ModelFileStat, ModelFileStore, ModelFileWriter, StorageEstimate } from './file-store';
@@ -24,12 +25,17 @@ export function mapAssetPathToSharedName(path: string): string | null {
   const parts = path.split('/').filter((part) => part.length > 0 && part !== '.');
   if (parts.length !== 3 || parts[0] !== 'models' || !parts[1]?.startsWith('ocr-')) return null;
   const tier = parts[1].slice('ocr-'.length);
-  if (!isOcrTier(tier)) return null;
+  if (!isOcrAssetId(tier)) return null;
   const name = parts[2];
   if (!name) return null;
   if (name === 'asset.json') return parts[1] + '/' + name;
   const match = /^([a-z_]+)\.onnx(?:\.part)?$/u.exec(name);
-  if (!match || !Object.hasOwn(OCR_MODEL_CATALOG, match[1] ?? '')) return null;
+  if (!match) return null;
+  // An optional text-removal model keeps exactly its one pinned file in ocr-<model>/.
+  const allowed = isInpaintModelId(tier)
+    ? match[1] + '.onnx' === INPAINT_CATALOG[tier].spec.file.path
+    : isOcrTier(tier) && Object.hasOwn(OCR_MODEL_CATALOG, match[1] ?? '');
+  if (!allowed) return null;
   return parts[1] + '/' + name;
 }
 
@@ -88,7 +94,7 @@ export class SharedFolderAssetStore implements ModelFileStore {
     if (parts.length !== 2 || parts[0] !== 'models' || !parts[1]?.startsWith('ocr-')) {
       throw new Error('Refusing a directory that is not an OCR tier: ' + path);
     }
-    if (!isOcrTier(parts[1].slice('ocr-'.length))) {
+    if (!isOcrAssetId(parts[1].slice('ocr-'.length))) {
       throw new Error('Refusing a directory that is not an OCR tier: ' + path);
     }
     await this.inner.removeDirectory(parts[1]);

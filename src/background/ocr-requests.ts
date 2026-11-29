@@ -1,7 +1,7 @@
-import type { OcrTier } from '@/engine/ocr/catalog';
+import type { OcrAssetId } from '@/engine/ocr/catalog';
 
 interface OcrRecognition {
-  tier: OcrTier;
+  tier: OcrAssetId;
   controller: AbortController;
 }
 
@@ -9,21 +9,21 @@ interface OcrRecognition {
 export class OcrRecognitionRequests {
   private readonly requests = new Map<string, OcrRecognition>();
 
-  start(requestId: string, tier: OcrTier): AbortController | null {
+  start(requestId: string, tier: OcrAssetId): AbortController | null {
     if (this.requests.has(requestId)) return null;
     const controller = new AbortController();
     this.requests.set(requestId, { tier, controller });
     return controller;
   }
 
-  cancel(tier: OcrTier, requestId: string): void {
+  cancel(tier: OcrAssetId, requestId: string): void {
     const request = this.requests.get(requestId);
     if (!request || request.tier !== tier) return;
     request.controller.abort();
     this.requests.delete(requestId);
   }
 
-  cancelTier(tier: OcrTier): void {
+  cancelTier(tier: OcrAssetId): void {
     for (const [requestId, request] of this.requests) {
       if (request.tier !== tier) continue;
       request.controller.abort();

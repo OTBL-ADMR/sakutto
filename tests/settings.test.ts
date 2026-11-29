@@ -54,6 +54,8 @@ function stored(overrides: Partial<Settings> = {}): Settings {
     composePlacement: 'above',
     selectedModelId: DEFAULT_MODEL_ID,
     selectedOcrTier: 'standard',
+    imageInPlace: false,
+    imageInpaint: 'off',
     engineSource: 'in-browser',
     localServerUrl: 'http://127.0.0.1:8080/v1',
     localServerModel: '',

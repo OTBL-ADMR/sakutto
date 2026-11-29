@@ -855,6 +855,10 @@ export function contentMain(): void {
           resize: t('selectionResizeHandle'),
           ocrMissing: t('ocrDownloadRequired'),
           ocrDownloadFailed: t('ocrDownloadFailed'),
+          showOriginal: t('imageInPlaceShowOriginal'),
+          showTranslation: t('imageInPlaceShowTranslation'),
+          inpaintMissing: t('imageInpaintMissing'),
+          inpaintFailed: t('imageInpaintFailed'),
         },
         onWidthChange: (width) => void saveSettings({ imagePopupWidth: width }),
       });

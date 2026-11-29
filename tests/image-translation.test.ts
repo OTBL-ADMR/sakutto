@@ -104,7 +104,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   document.body?.replaceChildren();
   document.documentElement
-    .querySelectorAll('[data-sakutto-image-translation]')
+    .querySelectorAll('[data-sakutto-image-translation], [data-sakutto-image-overlay]')
     .forEach((node) => node.remove());
 });
 
@@ -432,5 +432,89 @@ describe('ImageTranslationController bubble', () => {
     expect(onWidthChange).toHaveBeenLastCalledWith(0);
     expect(card?.style.width).toBe('');
     controller.close();
+  });
+});
+
+describe('ImageTranslationController in place', () => {
+  function stubDrawingCanvas() {
+    const calls: string[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      return {
+        drawImage: vi.fn(),
+        getImageData: () => ({
+          width: this.width,
+          height: this.height,
+          data: new Uint8ClampedArray(this.width * this.height * 4).fill(255),
+        }),
+        putImageData: vi.fn(),
+        fillRect: vi.fn(),
+        strokeText: vi.fn(),
+        fillText: vi.fn((text: string) => calls.push(text)),
+        measureText: (text: string) => ({ width: text.length * 6 }),
+      } as unknown as CanvasRenderingContext2D;
+    });
+    return calls;
+  }
+
+  it('translates blocks, asks OCR to erase text, and draws over the image', async () => {
+    const element = image();
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 10, y: 20, width: 200, height: 120 }),
+    );
+    const drawn = stubDrawingCanvas();
+    const recognize = vi.fn(async () => ({ ...ocr, inpaintError: 'model-missing' as const }));
+    const translate = vi.fn(async function* () {
+      yield { id: 'block-0', textDelta: '안녕', engine: 'plamo' } as const;
+    });
+    const controller = new ImageTranslationController({
+      labels: {
+        ...labels,
+        showOriginal: 'Show original',
+        showTranslation: 'Show translation',
+        inpaintMissing: 'Eraser missing',
+      },
+      recognize,
+      translate,
+      loadSettings: async () => settings({ imageInPlace: true, imageInpaint: 'migan' }),
+    });
+    await controller.start('https://example.test/scan.png');
+
+    expect(recognize).toHaveBeenCalledWith(expect.anything(), 'migan');
+    expect((translate.mock.calls[0] as unknown[] | undefined)?.[0]).toEqual([
+      { id: 'block-0', text: 'Hello' },
+    ]);
+    expect(drawn).toContain('안녕');
+
+    const overlay = document.querySelector<HTMLElement>('[data-sakutto-image-overlay]');
+    expect(overlay?.style.display).toBe('block');
+    expect(overlay?.style.left).toBe('10px');
+    expect(overlay?.style.width).toBe('200px');
+    expect(overlay?.style.pointerEvents).toBe('none');
+
+    const shadow = uiShadow(document.querySelector('[data-sakutto-image-translation]'));
+    expect(shadow?.querySelector('.in-place-note')?.textContent).toBe('Eraser missing');
+    const toggle = shadow?.querySelector<HTMLButtonElement>('button.toggle-original');
+    expect(toggle?.hidden).toBe(false);
+    toggle?.click();
+    expect(overlay?.style.display).toBe('none');
+    expect(toggle?.textContent).toBe('Show translation');
+    toggle?.click();
+    expect(overlay?.style.display).toBe('block');
+
+    controller.close();
+    expect(document.querySelector('[data-sakutto-image-overlay]')).toBeNull();
+  });
+
+  it('keeps the popup-only flow and line segments when in-place is off', async () => {
+    image();
+    stubDrawingCanvas();
+    const { recognize, translate } = await translatedController();
+    expect(recognize).toHaveBeenCalledWith(expect.anything(), undefined);
+    expect((translate.mock.calls[0] as unknown[] | undefined)?.[0]).toEqual([
+      { id: 'line-0', text: 'Hello' },
+    ]);
+    expect(document.querySelector('[data-sakutto-image-overlay]')).toBeNull();
   });
 });

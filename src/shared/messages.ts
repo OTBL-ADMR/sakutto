@@ -10,7 +10,8 @@ import {
 } from '@/shared/engine-status';
 import { isEngineCapabilities, type EngineCapabilities } from './capabilities';
 import type { EngineKind } from '@/engine/types';
-import type { OcrTier } from '@/engine/ocr/catalog';
+import { isOcrAssetId, type OcrAssetId, type OcrTier } from '@/engine/ocr/catalog';
+import { isInpaintModelId, type InpaintModelId } from '@/engine/inpaint/catalog';
 import {
   isOcrFailureResponse,
   ocrRecognitionTimeoutMs,
@@ -19,7 +20,7 @@ import {
 } from '@/engine/offscreen/protocol';
 import type { OcrResult } from '@/engine/ocr/types';
 import type { AssetStatus } from '@/engine/model/asset';
-import { isOcrResult, isOcrStatus } from './ocr';
+import { isOcrAssetStatus, isOcrResult } from './ocr';
 import { isSiteHost, type SiteAuto } from '@/dom/sites';
 import type { QualitySample } from './quality';
 import { isQualitySample } from './quality';
@@ -187,24 +188,25 @@ export interface ModelInspectRequest {
 
 export interface OcrDownloadRequest {
   type: 'ocr:download';
-  tier: OcrTier;
+  /** An OCR tier or an optional text-removal model; both live in the OCR asset store. */
+  tier: OcrAssetId;
 }
 
 export interface OcrCancelRequest {
   type: 'ocr:cancel';
-  tier: OcrTier;
+  tier: OcrAssetId;
   /** Present for one recognition; absent to cancel the shared tier download. */
   requestId?: string;
 }
 
 export interface OcrDeleteRequest {
   type: 'ocr:delete';
-  tier: OcrTier;
+  tier: OcrAssetId;
 }
 
 export interface OcrInspectRequest {
   type: 'ocr:inspect';
-  tier: OcrTier;
+  tier: OcrAssetId;
 }
 
 export interface OcrRecognizeRequest {
@@ -212,11 +214,13 @@ export interface OcrRecognizeRequest {
   tier: OcrTier;
   requestId: string;
   image: OcrImagePayload;
+  /** Also return a copy of the image with the recognized text removed by this model. */
+  inpaint?: InpaintModelId;
 }
 
 export interface OcrProgressMessage {
   type: 'ocr:progress';
-  status: AssetStatus<OcrTier>;
+  status: AssetStatus<OcrAssetId>;
 }
 
 export interface ModelAttachRequest {
@@ -431,7 +435,8 @@ export function isOcrRecognizeRequest(value: unknown): value is OcrRecognizeRequ
   return (
     isRecord(value) &&
     value.type === 'ocr:recognize' &&
-    isOcrStatusTier(value.tier) &&
+    isOcrRecognizeTier(value.tier) &&
+    (value.inpaint === undefined || isInpaintModelId(value.inpaint)) &&
     typeof value.requestId === 'string' &&
     value.requestId.length > 0 &&
     isRecord(value.image) &&
@@ -442,11 +447,15 @@ export function isOcrRecognizeRequest(value: unknown): value is OcrRecognizeRequ
 }
 
 export function isOcrProgressMessage(value: unknown): value is OcrProgressMessage {
-  return isRecord(value) && value.type === 'ocr:progress' && isOcrStatus(value.status);
+  return isRecord(value) && value.type === 'ocr:progress' && isOcrAssetStatus(value.status);
 }
 
-function isOcrStatusTier(value: unknown): value is OcrTier {
+function isOcrRecognizeTier(value: unknown): value is OcrTier {
   return value === 'standard' || value === 'high';
+}
+
+function isOcrStatusTier(value: unknown): value is OcrAssetId {
+  return isOcrAssetId(value);
 }
 
 export function isModelAttachRequest(value: unknown): value is ModelAttachRequest {
@@ -655,7 +664,7 @@ export async function requestModelInspect(modelId: ModelId): Promise<ModelStatus
   }
 }
 
-export async function requestOcrDownload(tier: OcrTier): Promise<boolean> {
+export async function requestOcrDownload(tier: OcrAssetId): Promise<boolean> {
   try {
     const response: unknown = await browser.runtime.sendMessage({
       type: 'ocr:download',
@@ -667,7 +676,7 @@ export async function requestOcrDownload(tier: OcrTier): Promise<boolean> {
   }
 }
 
-export async function requestOcrCancel(tier: OcrTier, requestId?: string): Promise<void> {
+export async function requestOcrCancel(tier: OcrAssetId, requestId?: string): Promise<void> {
   try {
     await browser.runtime.sendMessage({
       type: 'ocr:cancel',
@@ -679,13 +688,13 @@ export async function requestOcrCancel(tier: OcrTier, requestId?: string): Promi
   }
 }
 
-export async function requestOcrDelete(tier: OcrTier): Promise<AssetStatus<OcrTier> | null> {
+export async function requestOcrDelete(tier: OcrAssetId): Promise<AssetStatus<OcrAssetId> | null> {
   try {
     const response: unknown = await browser.runtime.sendMessage({
       type: 'ocr:delete',
       tier,
     } satisfies OcrDeleteRequest);
-    return isOcrStatus(response) ? response : null;
+    return isOcrAssetStatus(response) ? response : null;
   } catch {
     return null;
   }
@@ -703,13 +712,13 @@ export async function requestModelAttach(modelId: ModelId): Promise<ModelStatus 
   }
 }
 
-export async function requestOcrInspect(tier: OcrTier): Promise<AssetStatus<OcrTier> | null> {
+export async function requestOcrInspect(tier: OcrAssetId): Promise<AssetStatus<OcrAssetId> | null> {
   try {
     const response: unknown = await browser.runtime.sendMessage({
       type: 'ocr:inspect',
       tier,
     } satisfies OcrInspectRequest);
-    return isOcrStatus(response) ? response : null;
+    return isOcrAssetStatus(response) ? response : null;
   } catch {
     return null;
   }
@@ -737,6 +746,7 @@ export async function requestOcrRecognizeDetailed(
   tier: OcrTier,
   image: OcrImagePayload,
   signal?: AbortSignal,
+  inpaint?: InpaintModelId,
 ): Promise<OcrRecognizeOutcome> {
   const requestId = createOcrRequestId();
   const cancel = (): void => {
@@ -754,7 +764,7 @@ export async function requestOcrRecognizeDetailed(
         void requestOcrCancel(tier, requestId);
         resolve({ result: null, error: 'timeout' });
       },
-      ocrRecognitionTimeoutMs(tier) + 2_000,
+      ocrRecognitionTimeoutMs(tier, inpaint) + 2_000,
     );
   });
   try {
@@ -764,6 +774,7 @@ export async function requestOcrRecognizeDetailed(
         tier,
         requestId,
         image,
+        ...(inpaint ? { inpaint } : {}),
       } satisfies OcrRecognizeRequest),
       timeout,
     ]);

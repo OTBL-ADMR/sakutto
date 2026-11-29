@@ -1892,5 +1892,49 @@
   "onboardingOcrReady": {
     "message": "Модель OCR: уже загружена на это устройство",
     "description": "OCR line of the onboarding download status, shown when the OCR model is already stored."
+  },
+  "imageInPlaceShowOriginal": {
+    "message": "Show original",
+    "description": "Image panel toggle that hides the in-place translation layer."
+  },
+  "imageInPlaceShowTranslation": {
+    "message": "Show translation",
+    "description": "Image panel toggle that shows the in-place translation layer again."
+  },
+  "imageInpaintMissing": {
+    "message": "The text-removal model is not downloaded, so the original text was covered with the background color. You can download it in Settings.",
+    "description": "Image panel note when the selected text-removal model is not downloaded."
+  },
+  "imageInpaintFailed": {
+    "message": "The original text could not be removed, so it was covered with the background color.",
+    "description": "Image panel note when text removal failed and a flat cover was used."
+  },
+  "imageInPlaceHeading": {
+    "message": "In-place image translation (experimental)",
+    "description": "Settings heading for in-place image translation."
+  },
+  "imageInPlaceDescription": {
+    "message": "Draws the translation over the recognized text in the image. Optionally erases the original text first with a small model that runs on this device.",
+    "description": "Settings description for in-place image translation."
+  },
+  "imageInPlaceToggle": {
+    "message": "Draw translations on the image",
+    "description": "Settings checkbox that enables in-place image translation."
+  },
+  "imageInpaintLabel": {
+    "message": "Remove original text",
+    "description": "Settings label for the text-removal model choice."
+  },
+  "imageInpaintOff": {
+    "message": "Off (cover with background color)",
+    "description": "Text-removal choice that uses a flat background-color cover."
+  },
+  "imageInpaintMigan": {
+    "message": "MI-GAN (fast)",
+    "description": "Text-removal model choice: MI-GAN."
+  },
+  "imageInpaintLama": {
+    "message": "LaMa (more natural)",
+    "description": "Text-removal model choice: LaMa."
   }
 }

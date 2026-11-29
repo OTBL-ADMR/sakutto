@@ -1,6 +1,7 @@
 import type { AssetStatus } from '@/engine/model/asset';
 import type { ModelState, ModelStatus } from '@/shared/engine-status';
-import { isOcrTier, type OcrTier } from '@/engine/ocr/catalog';
+import { isOcrAssetId, isOcrTier, type OcrAssetId, type OcrTier } from '@/engine/ocr/catalog';
+import { isInpaintModelId, type InpaintModelId } from '@/engine/inpaint/catalog';
 import type { OcrResult } from '@/engine/ocr/types';
 import { isRecord } from './object';
 
@@ -15,10 +16,21 @@ const OCR_STATES: ReadonlySet<string> = new Set<ModelState>([
   'error',
 ]);
 
+/** Status of an OCR tier only. */
 export function isOcrStatus(value: unknown): value is AssetStatus<OcrTier> {
+  return isOcrAssetStatus(value) && isOcrTier(value.id);
+}
+
+/** Status of a text-removal model kept in the OCR asset store. */
+export function isInpaintStatus(value: unknown): value is AssetStatus<InpaintModelId> {
+  return isOcrAssetStatus(value) && isInpaintModelId(value.id);
+}
+
+/** Status of anything the OCR host stores: a tier or a text-removal model. */
+export function isOcrAssetStatus(value: unknown): value is AssetStatus<OcrAssetId> {
   return (
     isRecord(value) &&
-    isOcrTier(value.id) &&
+    isOcrAssetId(value.id) &&
     typeof value.state === 'string' &&
     OCR_STATES.has(value.state) &&
     typeof value.received === 'number' &&

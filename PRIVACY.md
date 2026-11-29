@@ -9,7 +9,7 @@ Sakutto is an unofficial extension for Chrome and Firefox that translates web pa
 - Translation runs on your device by default. Page text is not sent to a translation server unless you turn on a local server in Settings. In that case the text is sent only to the address you set, usually a process on this computer.
 - There is no account, no advertising, and no analytics or telemetry.
 - The developer does not receive the pages you translate, your selections, your glossary, or the translations.
-- The only files the extension downloads from a third-party host are the PLaMo and PP-OCRv6 model weights, from Hugging Face. A local server you start is a separate optional path.
+- The only files the extension downloads from a third-party host are the PLaMo and PP-OCRv6 model weights, and the optional MI-GAN or LaMa text-removal weights for in-place image translation, all from Hugging Face. A local server you start is a separate optional path.
 - To translate a PDF, the extension reads the PDF file from the site the tab is already showing. That request goes to that site and nowhere else.
 - You can delete the model and clear the translation cache in the extension's settings, or remove the extension.
 
@@ -45,7 +45,7 @@ Settings can switch PLaMo requests from the built-in on-device engine to an expe
 
 ## The download, and who can see it
 
-The extension's own network requests for the built-in engines are the PLaMo and PP-OCRv6 model downloads from Hugging Face. Hugging Face, and the network that serves the file, can see your IP address and that a model file was requested. They do not receive the page text, your selections, your glossary, or your translations.
+The extension's own network requests for the built-in engines are the PLaMo and PP-OCRv6 model downloads, and the optional MI-GAN or LaMa text-removal model download, from Hugging Face. Hugging Face, and the network that serves the file, can see your IP address and that a model file was requested. They do not receive the page text, your selections, your glossary, or your translations.
 
 Opening a PDF makes one request to the site the PDF tab is already on, asking for the same address the tab is showing, with the cookies that tab already has. That site already served you that file, so it learns nothing new from the request; the extension adds no parameters and sends no body. The file is never passed on to the developer or to any other server.
 
@@ -94,7 +94,7 @@ Sakutto は、端末の中でウェブページを翻訳する、Chrome と Fire
 - 既定では翻訳は端末の中で行います。設定でローカルサーバーをオンにしない限り、ページの本文を翻訳サーバーへ送ることはありません。オンにした場合は、設定したアドレス（通常はこの端末上のプロセス）にだけ送ります。
 - アカウントはありません。広告も、分析も、テレメトリもありません。
 - 開発者は、翻訳したページ、選択範囲、用語集、訳文を受け取りません。
-- 拡張機能が取得するファイルは、Hugging Face から取る PLaMo と PP-OCRv6 のモデルだけです。自分で起動したローカルサーバーは、それとは別の任意の経路です。
+- 拡張機能が取得するファイルは、Hugging Face から取る PLaMo と PP-OCRv6 のモデルと、画像のその場翻訳で選んだときだけ取得する文字消去モデル（MI-GAN または LaMa）だけです。自分で起動したローカルサーバーは、それとは別の任意の経路です。
 - PDF を翻訳するときは、そのタブが表示しているサイトから PDF ファイルを読みます。この通信はそのサイトに対してだけで、ほかへは行きません。
 - 設定画面でモデルを削除し、翻訳キャッシュを消せます。拡張機能を削除する方法もあります。
 
@@ -130,7 +130,7 @@ Firefox ではそれらの Chrome の機能は使いません。PLaMo が対応�
 
 ## ダウンロードと、それを見られる範囲
 
-内蔵エンジンについての、この拡張機能自身が行う通信は、Hugging Face からの PLaMo と PP-OCRv6 のモデルの取得です。Hugging Face と、ファイルを配信するネットワークには、IP アドレスと、モデルのファイルが要求されたことが伝わります。ページの本文、選択範囲、用語集、訳文は伝わりません。
+内蔵エンジンについての、この拡張機能自身が行う通信は、Hugging Face からの PLaMo と PP-OCRv6 のモデル、および任意の文字消去モデル（MI-GAN または LaMa）の取得です。Hugging Face と、ファイルを配信するネットワークには、IP アドレスと、モデルのファイルが要求されたことが伝わります。ページの本文、選択範囲、用語集、訳文は伝わりません。
 
 PDF を開くときは、その PDF のタブがすでに表示しているサイトへ 1 回だけ、同じアドレスを、そのタブがすでに持っている Cookie 付きで要求します。そのサイトは元々そのファイルを配信しているので、この要求で新たに分かることはありません。拡張機能はパラメータを足さず、本文も送りません。取得したファイルを開発者や他のサーバーへ渡すこともありません。
 

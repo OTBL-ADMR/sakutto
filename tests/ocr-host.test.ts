@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AssetManager } from '@/engine/model/asset-manager';
 import { OcrHost, type OcrRuntimeLike } from '@/engine/ocr/host';
-import type { OcrTier } from '@/engine/ocr/catalog';
+import type { InpaintRuntimeLike } from '@/engine/inpaint/runtime';
+import type { OcrAssetId } from '@/engine/ocr/catalog';
 import { sha256Hex } from '@/engine/model/sha256';
 import { MemoryFileStore, bytesOf } from './support/fakes';
 
@@ -18,13 +19,18 @@ const empty = {
     },
   ],
 } as const;
-const bundles = { standard: { ...empty, id: 'standard' }, high: { ...empty, id: 'high' } } as const;
+const bundles = {
+  standard: { ...empty, id: 'standard' },
+  high: { ...empty, id: 'high' },
+  migan: { ...empty, id: 'migan' },
+  lama: { ...empty, id: 'lama' },
+} as const;
 
-function assetsFor(store: MemoryFileStore = new MemoryFileStore()): AssetManager<OcrTier> {
-  return new AssetManager<OcrTier>({ store, bundles });
+function assetsFor(store: MemoryFileStore = new MemoryFileStore()): AssetManager<OcrAssetId> {
+  return new AssetManager<OcrAssetId>({ store, bundles });
 }
 
-function assets(): AssetManager<OcrTier> {
+function assets(): AssetManager<OcrAssetId> {
   return assetsFor();
 }
 
@@ -91,6 +97,8 @@ describe('OcrHost', () => {
     const bundles = {
       standard: { id: 'standard', files: [file], size: payload.length },
       high: { id: 'high', files: [file], size: payload.length },
+      migan: { ...empty, id: 'migan' },
+      lama: { ...empty, id: 'lama' },
     } as const;
     let fetchStarted!: () => void;
     const downloadStarted = new Promise<void>((resolve) => {
@@ -101,7 +109,7 @@ describe('OcrHost', () => {
       releaseDownload = resolve;
     });
     let fetches = 0;
-    const manager = new AssetManager<OcrTier>({
+    const manager = new AssetManager<OcrAssetId>({
       store: new MemoryFileStore(),
       bundles,
       fetchImpl: async () => {
@@ -211,6 +219,8 @@ describe('OcrHost', () => {
     const downloadBundles = {
       standard: { id: 'standard', files: [file], size: payload.length },
       high: { id: 'high', files: [file], size: payload.length },
+      migan: { ...empty, id: 'migan' },
+      lama: { ...empty, id: 'lama' },
     } as const;
 
     let fetchStarted!: () => void;
@@ -223,8 +233,8 @@ describe('OcrHost', () => {
     });
     let gateOpen = false;
 
-    function managerFor(store: MemoryFileStore): AssetManager<OcrTier> {
-      return new AssetManager<OcrTier>({
+    function managerFor(store: MemoryFileStore): AssetManager<OcrAssetId> {
+      return new AssetManager<OcrAssetId>({
         store,
         bundles: downloadBundles,
         fetchImpl: async () => {
@@ -333,6 +343,8 @@ describe('OcrHost', () => {
     const bundles = {
       standard: { id: 'standard', files: [file], size: payload.length },
       high: { id: 'high', files: [file], size: payload.length },
+      migan: { ...empty, id: 'migan' },
+      lama: { ...empty, id: 'lama' },
     } as const;
     const fetchImpl = vi.fn(async () => new Response(new Uint8Array(payload), { status: 200 }));
     return {
@@ -341,7 +353,7 @@ describe('OcrHost', () => {
       payload,
       fetchImpl,
       managerFor: (store: MemoryFileStore) =>
-        new AssetManager<OcrTier>({
+        new AssetManager<OcrAssetId>({
           store,
           bundles,
           fetchImpl,
@@ -531,5 +543,76 @@ describe('OcrHost', () => {
 
     finishRecognition();
     await vi.waitFor(() => expect(runtime.release).toHaveBeenCalledOnce());
+  });
+});
+
+describe('OcrHost text removal', () => {
+  const region = {
+    text: 'Hi',
+    confidence: 1,
+    recognitionConfidence: 1,
+    symbolScores: [],
+    vertical: false,
+    quad: [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ],
+  } as const;
+  const recognized = { text: 'Hi', lines: [], regions: [region] };
+
+  function hostWith(state: 'ready' | 'absent', inpaint: InpaintRuntimeLike['inpaint']) {
+    const manager = {
+      status: vi.fn(async (id: OcrAssetId) => ({ id, state, received: 0, total: 0, progress: 0 })),
+    } as unknown as AssetManager<OcrAssetId>;
+    const runtime: OcrRuntimeLike = { recognize: vi.fn(async () => recognized), release: vi.fn() };
+    const eraser: InpaintRuntimeLike = { model: 'lama', inpaint: vi.fn(inpaint), release: vi.fn() };
+    const createInpaintRuntime = vi.fn(async () => eraser);
+    const host = new OcrHost({
+      createAssetManager: async () => manager,
+      createRuntime: async () => runtime,
+      createInpaintRuntime,
+    });
+    return { host, eraser, createInpaintRuntime };
+  }
+
+  it('returns the cleaned image with the recognition when the model is ready', async () => {
+    const cleaned = { width: 1, height: 1, data: new Uint8ClampedArray([1, 2, 3, 255]) };
+    const { host, eraser, createInpaintRuntime } = hostWith('ready', async () => cleaned);
+    const result = (await host.recognize('a', 'standard', image, undefined, 'lama')) as {
+      cleaned?: { data: string };
+      text: string;
+    };
+    expect(result.text).toBe('Hi');
+    expect(result.cleaned?.data).toBe(btoa(String.fromCharCode(1, 2, 3, 255)));
+    expect(eraser.inpaint).toHaveBeenCalledWith(image, [region.quad], expect.any(AbortSignal));
+    await host.recognize('b', 'standard', image, undefined, 'lama');
+    expect(createInpaintRuntime).toHaveBeenCalledOnce();
+  });
+
+  it('reports a missing model without failing recognition or loading a session', async () => {
+    const { host, createInpaintRuntime } = hostWith('absent', async () => null);
+    await expect(host.recognize('a', 'standard', image, undefined, 'lama')).resolves.toMatchObject({
+      text: 'Hi',
+      inpaintError: 'model-missing',
+    });
+    expect(createInpaintRuntime).not.toHaveBeenCalled();
+  });
+
+  it('keeps the recognition when text removal throws', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { host } = hostWith('ready', async () => {
+      throw new Error('webgpu lost');
+    });
+    const result = await host.recognize('a', 'standard', image, undefined, 'lama');
+    expect(result).toMatchObject({ text: 'Hi', inpaintError: 'failed' });
+    expect(result).not.toHaveProperty('cleaned');
+  });
+
+  it('skips text removal when the request does not ask for it', async () => {
+    const { host, eraser } = hostWith('ready', async () => null);
+    await expect(host.recognize('a', 'standard', image)).resolves.toBe(recognized);
+    expect(eraser.inpaint).not.toHaveBeenCalled();
   });
 });

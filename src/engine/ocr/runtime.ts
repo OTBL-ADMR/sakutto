@@ -3,21 +3,21 @@ import dictionaryText from '../../../public/ocr/pp-ocrv6-chars.txt?raw';
 import { abortError, EngineError, isAbortError, isEngineError } from '@/engine/errors';
 import type { OcrRuntimeLike } from './host';
 import type { AssetManager } from '@/engine/model/asset-manager';
-import { OCR_CHARSET, OCR_TIER_CATALOG, type OcrTier } from './catalog';
+import { OCR_CHARSET, OCR_TIER_CATALOG, type OcrAssetId, type OcrTier } from './catalog';
 import type { DecodedOcrImage } from './codec';
 import { DEFAULT_RECOGNITION_MAX_WIDTH } from './image';
 import { OcrPipeline, throwIfOcrAborted } from './pipeline';
 import { ORT_ASSET_DIRECTORY } from './runtime-assets';
 import type { OcrResult, OcrRunner } from './types';
 
-type OrtModule = typeof import('onnxruntime-web/wasm');
+export type OrtModule = typeof import('onnxruntime-web/wasm');
 type OrtSession = import('onnxruntime-web/wasm').InferenceSession;
 
-type OrtProvider = 'wasm' | 'webgpu';
+export type OrtProvider = 'wasm' | 'webgpu';
 const ortTasks = new Map<OrtProvider, Promise<OrtModule>>();
 
 /** Feature probe: GPU adapters are optional and Firefox extension pages do not expose one. */
-async function supportsWebGpu(): Promise<boolean> {
+export async function supportsWebGpu(): Promise<boolean> {
   const gpu = (globalThis as { navigator?: { gpu?: { requestAdapter(): Promise<unknown> } } })
     .navigator?.gpu;
   if (!gpu) return false;
@@ -35,7 +35,7 @@ function extensionAssetUrl(path: string): string {
 }
 
 /** Loads only extension-origin code and WASM; MV3 never fetches a remote runtime. */
-function loadOrt(provider: OrtProvider = 'wasm'): Promise<OrtModule> {
+export function loadOrt(provider: OrtProvider = 'wasm'): Promise<OrtModule> {
   const cached = ortTasks.get(provider);
   if (cached) return cached;
   const task = (async () => {
@@ -140,7 +140,7 @@ export class OcrRuntime {
   ) {}
 
   static async create(
-    assets: AssetManager<OcrTier>,
+    assets: AssetManager<OcrAssetId>,
     tier: OcrTier,
     signal: AbortSignal,
   ): Promise<OcrRuntimeLike> {

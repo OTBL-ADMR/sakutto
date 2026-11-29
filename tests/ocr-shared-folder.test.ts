@@ -66,7 +66,14 @@ describe('OCR assets in a shared folder', () => {
     expect(mapAssetPathToSharedName('models/ocr-standard/asset.json')).toBe(
       'ocr-standard/asset.json',
     );
+    expect(mapAssetPathToSharedName('models/ocr-lama/lama.onnx.part')).toBe(
+      'ocr-lama/lama.onnx.part',
+    );
+    expect(mapAssetPathToSharedName('models/ocr-migan/migan.onnx')).toBe('ocr-migan/migan.onnx');
     for (const path of [
+      'models/ocr-lama/migan.onnx',
+      'models/ocr-migan/tiny_det.onnx',
+      'models/ocr-standard/lama.onnx',
       'models/plamo-3-translate-0.8b-Q4_K_M/model.gguf',
       'models/ocr-standard/../../secrets.txt',
       'models/ocr-unknown/tiny_det.onnx',

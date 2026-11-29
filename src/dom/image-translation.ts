@@ -1,8 +1,9 @@
 import { browser } from 'wxt/browser';
 import type { AssetStatus } from '@/engine/model/asset';
-import type { OcrTier } from '@/engine/ocr/catalog';
+import { isOcrTier, type OcrAssetId, type OcrTier } from '@/engine/ocr/catalog';
+import type { InpaintModelId } from '@/engine/inpaint/catalog';
 import { copyTextToClipboard } from '@/shared/clipboard-copy';
-import { encodeOcrImage } from '@/engine/ocr/codec';
+import { decodeOcrImage, encodeOcrImage } from '@/engine/ocr/codec';
 import type { OcrResult, ImageDataLike } from '@/engine/ocr/types';
 import { abortError } from '@/engine/errors';
 import type { TranslationChunk, TranslateOptions, TranslateSegment } from '@/engine/types';
@@ -23,6 +24,7 @@ import { translateViaBackground } from '@/shared/translation-client';
 import type { ImageCaptureRect, ImageCaptureRequest } from '@/shared/image';
 import { ocrDownloadLabel, ocrDownloadProgressLabel, ocrTierOf } from '@/ui/ocr-download';
 import { BUBBLE_STYLE, appendCopyIcons, attachUiShadow, uiShadow } from './overlay';
+import { drawOverlay, groupBlocks, type OverlayBlock, type Rect } from './image-overlay';
 
 const MAX_IMAGE_SIDE = 2048;
 const POPUP_MARGIN_PX = 8;
@@ -55,12 +57,31 @@ export interface ImageTranslationLabels {
   /** Optional actionable message when OCR models have not been downloaded. */
   ocrMissing?: string;
   ocrDownloadFailed?: string;
+  /** In-place translation: toggle between the translated and the original image. */
+  showOriginal?: string;
+  showTranslation?: string;
+  /** In-place translation fell back to a flat cover because the eraser model is missing. */
+  inpaintMissing?: string;
+  inpaintFailed?: string;
 }
+
+/** Where the OCR pixels sit inside the image element, as fractions of its box. */
+interface PixelPlacement {
+  element: HTMLImageElement;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+const OVERLAY_FONT_FAMILY =
+  '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", ' +
+  '"Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP", system-ui, sans-serif';
 
 interface ImageTranslationOptions {
   labels: ImageTranslationLabels;
   loadSettings?: () => Promise<Settings>;
-  recognize?: (payload: OcrImagePayload) => Promise<OcrResult | null>;
+  recognize?: (payload: OcrImagePayload, inpaint?: InpaintModelId) => Promise<OcrResult | null>;
   translate?: (
     segments: readonly TranslateSegment[],
     options: TranslateOptions,
@@ -290,7 +311,8 @@ const IMAGE_BUBBLE_STYLE =
     '.card.image details { margin-top: 0.5em; color: #5b6675; }',
     '.card.image summary { cursor: pointer; }',
     '.card.image .source { margin-top: 0.4em; white-space: pre-wrap; overflow-wrap: anywhere; }',
-    '.card.image .copy-note[hidden] { display: none; }',
+    '.card.image .copy-note[hidden], .card.image .in-place-note[hidden], .card.image .toggle-original[hidden] { display: none; }',
+    '.card.image .toggle-original { white-space: nowrap; }',
     '.card.image .body[hidden], .card.image .ocr-prompt[hidden], .card.image .ocr-progress[hidden] { display: none; }',
     '.card.image .ocr-message { margin: 0; }',
     '.card.image .ocr-download { white-space: nowrap; }',
@@ -315,6 +337,9 @@ interface PanelParts {
   copyNote: HTMLElement;
   resizeLeft: HTMLButtonElement;
   resizeRight: HTMLButtonElement;
+  /** In-place mode: shows the original image under the drawn translation. */
+  toggle: HTMLButtonElement;
+  inPlaceNote: HTMLElement;
 }
 
 interface ResizeState {
@@ -343,6 +368,10 @@ export class ImageTranslationController {
   /** The last image is kept so a completed download can retry that exact translation. */
   private lastSourceUrl: string | null = null;
   private lastAnchor: Pick<Box, 'left' | 'top' | 'right' | 'bottom'> | null = null;
+  /** In-place translation layer drawn over the image itself. */
+  private overlayHost: HTMLElement | null = null;
+  private placement: PixelPlacement | null = null;
+  private overlayShown = true;
 
   constructor(private readonly options: ImageTranslationOptions) {}
 
@@ -357,6 +386,10 @@ export class ImageTranslationController {
     this.host?.remove();
     this.host = null;
     this.parts = null;
+    this.overlayHost?.remove();
+    this.overlayHost = null;
+    this.placement = null;
+    this.overlayShown = true;
     this.anchorElement = null;
     this.anchorRect = null;
     this.copyText = '';
@@ -388,15 +421,19 @@ export class ImageTranslationController {
       if (generation !== this.generation) return;
       this.ocrTier = ocrTierOf(settings.selectedOcrTier);
       this.applyWidth(settings.imagePopupWidth);
-      const pixels = await this.readPixels(sourceUrl);
+      const { pixels, placement } = await this.readPixels(sourceUrl);
       this.throwIfStale(generation, controller.signal);
+      const inPlace = settings.imageInPlace === true;
+      const inpaint: InpaintModelId | undefined =
+        inPlace && settings.imageInpaint !== 'off' ? settings.imageInpaint : undefined;
       const recognize =
         this.options.recognize ??
-        (async (payload: OcrImagePayload) => {
+        (async (payload: OcrImagePayload, model?: InpaintModelId) => {
           const outcome = await requestOcrRecognizeDetailed(
             settings.selectedOcrTier,
             payload,
             controller.signal,
+            model,
           );
           if (outcome.error === 'model-missing') throw new OcrModelMissingError();
           return outcome.result;
@@ -410,18 +447,23 @@ export class ImageTranslationController {
             controller.abort();
             reject(new Error('OCR timed out'));
           },
-          ocrRecognitionTimeoutMs(settings.selectedOcrTier) + 2_000,
+          ocrRecognitionTimeoutMs(settings.selectedOcrTier, inpaint) + 2_000,
         );
       });
       let result: OcrResult | null;
       try {
-        result = await Promise.race([recognize(payload), timeout]);
+        result = await Promise.race([recognize(payload, inpaint), timeout]);
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
       this.throwIfStale(generation, controller.signal);
       if (!result) throw new Error('OCR failed');
-      const segments = imageTranslationSegments(result);
+      const blocks = inPlace ? groupBlocks(result) : null;
+      const segments = blocks
+        ? blocks
+            .filter((block) => block.text.trim().length > 0)
+            .map((block) => ({ id: block.id, text: block.text }))
+        : imageTranslationSegments(result);
       if (segments.length === 0) {
         this.paintText(this.options.labels.empty, false, result.text);
         return;
@@ -458,6 +500,15 @@ export class ImageTranslationController {
         .trim();
       if (!text) throw new Error('Translation failed');
       this.paintText(text, false, result.text);
+      if (blocks && placement) {
+        try {
+          this.showOverlay(pixels, result, blocks, translations, placement);
+          this.paintInPlaceNote(result.inpaintError);
+        } catch (error) {
+          // The popup already holds the translation; a drawing failure must not hide it.
+          (globalThis as { console: Console }).console.warn('In-place drawing failed:', error);
+        }
+      }
     } catch (error) {
       if (generation !== this.generation) return;
       if (controller.signal.aborted) {
@@ -481,9 +532,11 @@ export class ImageTranslationController {
   }
 
   /** Mirrors an `ocr:progress` message on the popup and retries this image when it is ready. */
-  updateOcrDownload(status: AssetStatus<OcrTier> | null): void {
+  updateOcrDownload(assetStatus: AssetStatus<OcrAssetId> | null): void {
     const parts = this.parts;
-    if (!status || !parts || parts.ocrPrompt.hidden) return;
+    // Text-removal model progress shares this channel; only OCR tiers drive the prompt.
+    if (!assetStatus || !isOcrTier(assetStatus.id) || !parts || parts.ocrPrompt.hidden) return;
+    const status = assetStatus as AssetStatus<OcrTier>;
     if (status.id !== (this.ocrTier ?? ocrTierOf(undefined))) return;
     const busy = status.state === 'downloading' || status.state === 'verifying';
     const finished = status.state === 'ready' || status.state === 'loaded';
@@ -581,6 +634,7 @@ export class ImageTranslationController {
   }
 
   private reposition(): void {
+    this.positionOverlay();
     if (!this.host || !this.parts) return;
     const anchor = this.currentAnchor();
     const view = this.host.ownerDocument.defaultView;
@@ -821,9 +875,23 @@ export class ImageTranslationController {
       event.stopPropagation();
       this.close();
     });
+    const toggle = doc.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'toggle-original';
+    toggle.hidden = true;
+    toggle.setAttribute('aria-pressed', 'false');
+    toggle.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.toggleOverlay();
+    });
+    const inPlaceNote = doc.createElement('p');
+    inPlaceNote.className = 'note in-place-note';
+    inPlaceNote.setAttribute('role', 'status');
+    inPlaceNote.hidden = true;
     const controls = doc.createElement('div');
     controls.className = 'controls';
-    controls.append(copy, close);
+    controls.append(toggle, copy, close);
 
     const makeHandle = (edge: 'left' | 'right'): HTMLButtonElement => {
       const handle = doc.createElement('button');
@@ -846,7 +914,17 @@ export class ImageTranslationController {
     };
     const resizeLeft = makeHandle('left');
     const resizeRight = makeHandle('right');
-    card.append(kicker, body, ocrPrompt, details, copyNote, controls, resizeLeft, resizeRight);
+    card.append(
+      kicker,
+      body,
+      ocrPrompt,
+      inPlaceNote,
+      details,
+      copyNote,
+      controls,
+      resizeLeft,
+      resizeRight,
+    );
     shadow.append(style, card);
     return {
       host,
@@ -864,6 +942,8 @@ export class ImageTranslationController {
         copyNote,
         resizeLeft,
         resizeRight,
+        toggle,
+        inPlaceNote,
       },
     };
   }
@@ -930,18 +1010,24 @@ export class ImageTranslationController {
     this.reposition();
   }
 
-  private async readPixels(sourceUrl: string): Promise<ImageDataLike> {
+  private async readPixels(
+    sourceUrl: string,
+  ): Promise<{ pixels: ImageDataLike; placement: PixelPlacement | null }> {
     const image = findTargetImage(sourceUrl);
+    const whole = (pixels: ImageDataLike) => ({
+      pixels,
+      placement: image ? { element: image, left: 0, top: 0, width: 1, height: 1 } : null,
+    });
     if (image) {
       try {
         await waitForImage(image);
-        return canvasPixels(image, image.naturalWidth, image.naturalHeight);
+        return whole(canvasPixels(image, image.naturalWidth, image.naturalHeight));
       } catch {
         // A cross-origin image without CORS taints the canvas; try an anonymous CORS read next.
       }
     }
     try {
-      return await corsPixels(sourceUrl);
+      return whole(await corsPixels(sourceUrl));
     } catch {
       // Fall through to the visible-tab bitmap granted by the image context-menu click.
     }
@@ -957,6 +1043,129 @@ export class ImageTranslationController {
     if (typeof response !== 'string' || !response.startsWith('data:image/')) {
       throw new ImageCapturePermissionError();
     }
-    return capturedPixels(response, geometry);
+    // The capture only holds the visible part of the image; remember which part.
+    const view = image?.ownerDocument.defaultView ?? window;
+    const visible = visibleImageRect(bounds, view.innerWidth, view.innerHeight);
+    const placement =
+      image && visible && bounds.width > 0 && bounds.height > 0
+        ? {
+            element: image,
+            left: (visible.x - bounds.x) / bounds.width,
+            top: (visible.y - bounds.y) / bounds.height,
+            width: visible.width / bounds.width,
+            height: visible.height / bounds.height,
+          }
+        : null;
+    return { pixels: await capturedPixels(response, geometry), placement };
+  }
+
+  private showOverlay(
+    pixels: ImageDataLike,
+    result: OcrResult,
+    blocks: readonly OverlayBlock[],
+    translations: ReadonlyMap<string, string>,
+    placement: PixelPlacement,
+  ): void {
+    const doc = document;
+    const canvas = doc.createElement('canvas');
+    canvas.width = pixels.width;
+    canvas.height = pixels.height;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    let base: ImageData;
+    let cleaned = false;
+    if (result.cleaned?.width === pixels.width && result.cleaned.height === pixels.height) {
+      const decoded = decodeOcrImage(result.cleaned);
+      base = new ImageData(new Uint8ClampedArray(decoded.data), decoded.width, decoded.height);
+      cleaned = true;
+    } else {
+      base = new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height);
+    }
+    drawOverlay(context, base, pixels, {
+      blocks,
+      translations,
+      cleaned,
+      fontFamily: OVERLAY_FONT_FAMILY,
+    });
+
+    const host = doc.createElement('div');
+    host.dataset.sakuttoImageOverlay = '';
+    host.setAttribute('translate', 'no');
+    host.setAttribute('aria-hidden', 'true');
+    host.style.position = 'fixed';
+    host.style.zIndex = '2147483645';
+    host.style.pointerEvents = 'none';
+    host.style.margin = '0';
+    host.style.padding = '0';
+    attachUiShadow(host);
+    const shadow = uiShadow(host);
+    if (!shadow) return;
+    const style = doc.createElement('style');
+    style.textContent = ':host{all:initial}canvas{display:block;width:100%;height:100%}';
+    shadow.append(style, canvas);
+    doc.documentElement.append(host);
+    this.overlayHost = host;
+    this.placement = placement;
+    this.overlayShown = true;
+    if (this.parts) {
+      this.parts.toggle.hidden = false;
+      this.parts.toggle.textContent = this.options.labels.showOriginal ?? 'Original';
+    }
+    this.reposition();
+  }
+
+  private toggleOverlay(): void {
+    if (!this.overlayHost || !this.parts) return;
+    this.overlayShown = !this.overlayShown;
+    this.parts.toggle.textContent = this.overlayShown
+      ? (this.options.labels.showOriginal ?? 'Original')
+      : (this.options.labels.showTranslation ?? 'Translation');
+    this.parts.toggle.setAttribute('aria-pressed', String(!this.overlayShown));
+    this.reposition();
+  }
+
+  private paintInPlaceNote(reason: OcrResult['inpaintError']): void {
+    const parts = this.parts;
+    if (!parts) return;
+    const message =
+      reason === 'model-missing'
+        ? this.options.labels.inpaintMissing
+        : reason === 'failed' || reason === 'too-many-lines'
+          ? this.options.labels.inpaintFailed
+          : undefined;
+    parts.inPlaceNote.hidden = !message;
+    parts.inPlaceNote.textContent = message ?? '';
+    this.reposition();
+  }
+
+  private positionOverlay(): void {
+    const host = this.overlayHost;
+    const placement = this.placement;
+    if (!host || !placement) return;
+    const rect: Rect | null = placement.element.isConnected
+      ? (() => {
+          const bounds = placement.element.getBoundingClientRect();
+          return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+        })()
+      : null;
+    const view = host.ownerDocument.defaultView;
+    const visible =
+      rect !== null &&
+      this.overlayShown &&
+      rect.width >= 2 &&
+      rect.height >= 2 &&
+      rect.y + rect.height > 0 &&
+      rect.y < (view?.innerHeight ?? 600) &&
+      rect.x + rect.width > 0 &&
+      rect.x < (view?.innerWidth ?? 800);
+    if (!visible) {
+      host.style.display = 'none';
+      return;
+    }
+    host.style.display = 'block';
+    host.style.left = String(rect.x + rect.width * placement.left) + 'px';
+    host.style.top = String(rect.y + rect.height * placement.top) + 'px';
+    host.style.width = String(rect.width * placement.width) + 'px';
+    host.style.height = String(rect.height * placement.height) + 'px';
   }
 }

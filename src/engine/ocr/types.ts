@@ -77,6 +77,13 @@ export interface OcrResult {
   readonly regions: readonly OcrRegion[];
   readonly lines: readonly ReadingLine<OcrRegion>[];
   readonly text: string;
+  /**
+   * Present only when the request asked for text removal and it succeeded: the same image,
+   * same size, with every recognized region inpainted. Base64 RGBA like the request image.
+   */
+  readonly cleaned?: { width: number; height: number; data: string };
+  /** Why a requested text removal produced no `cleaned` image. */
+  readonly inpaintError?: 'model-missing' | 'failed' | 'too-many-lines';
 }
 
 export type OcrInference<T> = (input: OcrTensor, signal?: AbortSignal) => T | Promise<T>;

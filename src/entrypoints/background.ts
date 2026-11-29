@@ -55,7 +55,7 @@ import { hasAllSitesAccess, syncAllSitesContentScripts } from '@/dom/all-sites';
 import { settleMailEnableIntent, syncMailContentScripts } from '@/dom/mail-sites';
 import { grantOriginsFor } from '@/dom/sites';
 import type { ModelId } from '@/engine/model/catalog';
-import { OCR_TIER_CATALOG, type OcrTier } from '@/engine/ocr/catalog';
+import { OCR_ASSET_BUNDLES, type OcrAssetId } from '@/engine/ocr/catalog';
 import type { AssetStatus } from '@/engine/model/asset';
 import { normalizeSelectedModelId } from '@/engine/model/selection';
 import { hasLicenseConsent } from '@/shared/agreement';
@@ -132,8 +132,8 @@ export default defineBackground(() => {
   installPageActionListeners(client);
   const broker = new TranslationBroker(client);
   const downloads = new ModelDownloads(client, broadcast);
-  const ocrDownloads = new Map<OcrTier, AbortController>();
-  const ocrDownloadTasks = new Map<OcrTier, Promise<AssetStatus<OcrTier>>>();
+  const ocrDownloads = new Map<OcrAssetId, AbortController>();
+  const ocrDownloadTasks = new Map<OcrAssetId, Promise<AssetStatus<OcrAssetId>>>();
   const ocrRecognitions = new OcrRecognitionRequests();
   let capabilitiesCache: EngineCapabilities | null = null;
 
@@ -250,10 +250,10 @@ export default defineBackground(() => {
     });
   }
 
-  function startOcrDownload(tier: OcrTier): boolean {
+  function startOcrDownload(tier: OcrAssetId): boolean {
     if (ocrDownloadTasks.has(tier)) return true;
     const controller = new AbortController();
-    const total = OCR_TIER_CATALOG[tier].size;
+    const total = OCR_ASSET_BUNDLES[tier].size;
     let received = 0;
     ocrDownloads.set(tier, controller);
     const task = (async () => {
@@ -273,7 +273,7 @@ export default defineBackground(() => {
           if (status) await broadcast({ type: 'ocr:progress', status });
           throw error;
         }
-        const status: AssetStatus<OcrTier> = {
+        const status: AssetStatus<OcrAssetId> = {
           id: tier,
           state: 'error',
           received,
@@ -295,7 +295,7 @@ export default defineBackground(() => {
     return true;
   }
 
-  async function ensureOcrReady(tier: OcrTier): Promise<void> {
+  async function ensureOcrReady(tier: OcrAssetId): Promise<void> {
     const status = await client.ocrStatus(tier);
     if (ocrReadyForRecognition(status)) return;
     // On-demand downloads used to leave the first scanned page waiting on a 23 MB transfer
@@ -651,16 +651,24 @@ export default defineBackground(() => {
       void (async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timedOut = new Promise<OcrFailureResponse>((resolve) => {
-          timer = setTimeout(() => {
-            // Abort both the local and the offscreen side, then answer instead of hanging.
-            controller.abort();
-            resolve({ __ocrError: 'timeout' });
-          }, ocrRecognitionTimeoutMs(message.tier));
+          timer = setTimeout(
+            () => {
+              // Abort both the local and the offscreen side, then answer instead of hanging.
+              controller.abort();
+              resolve({ __ocrError: 'timeout' });
+            },
+            ocrRecognitionTimeoutMs(message.tier, message.inpaint),
+          );
         });
         const work = (async (): Promise<unknown> => {
           try {
             await ensureOcrReady(message.tier);
-            return await client.recognizeOcr(message.tier, message.image, controller.signal);
+            return await client.recognizeOcr(
+              message.tier,
+              message.image,
+              controller.signal,
+              message.inpaint,
+            );
           } catch (error) {
             (globalThis as { console: Console }).console.error('OCR recognition failed:', error);
             if (controller.signal.aborted) return null;

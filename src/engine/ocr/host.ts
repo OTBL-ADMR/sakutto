@@ -3,7 +3,23 @@ import { ocrRecognitionTimeoutMs } from '@/engine/offscreen/protocol';
 import { AssetManager } from '@/engine/model/asset-manager';
 import type { AssetStatus } from '@/engine/model/asset';
 import { OpfsModelFileStore, type ModelFileStore } from '@/engine/model/file-store';
-import { DEFAULT_OCR_TIER, OCR_TIER_CATALOG, SELECTABLE_OCR_TIERS, type OcrTier } from './catalog';
+import {
+  DEFAULT_OCR_TIER,
+  OCR_ASSET_BUNDLES,
+  OCR_TIER_CATALOG,
+  SELECTABLE_OCR_TIERS,
+  isOcrTier,
+  type OcrAssetId,
+  type OcrTier,
+} from './catalog';
+import {
+  INPAINT_CATALOG,
+  INPAINT_EXTRA_TIMEOUT_MS,
+  INPAINT_MODEL_IDS,
+  type InpaintModelId,
+} from '../inpaint/catalog';
+import type { InpaintRuntimeLike } from '../inpaint/runtime';
+import type { OcrResult } from './types';
 import type { DecodedOcrImage } from './codec';
 
 export interface OcrRuntimeLike {
@@ -13,21 +29,26 @@ export interface OcrRuntimeLike {
 
 export interface OcrHostOptions {
   hasConsent?: () => boolean;
-  onStatus?: (status: AssetStatus<OcrTier>) => void;
-  createAssetManager?: () => Promise<AssetManager<OcrTier>>;
+  onStatus?: (status: AssetStatus<OcrAssetId>) => void;
+  createAssetManager?: () => Promise<AssetManager<OcrAssetId>>;
   /** Resolves the current shared folder or browser storage when the host is first used. */
   createAssetStore?: () => Promise<ModelFileStore>;
   createRuntime?: (
-    assets: AssetManager<OcrTier>,
+    assets: AssetManager<OcrAssetId>,
     tier: OcrTier,
     signal: AbortSignal,
   ) => Promise<OcrRuntimeLike>;
+  createInpaintRuntime?: (
+    assets: AssetManager<OcrAssetId>,
+    model: InpaintModelId,
+    signal: AbortSignal,
+  ) => Promise<InpaintRuntimeLike>;
   /** Host-side bound for one recognition, including a stalled runtime load. */
   timeoutMs?: number | ((tier: OcrTier) => number);
 }
 
 interface OcrRequest {
-  tier: OcrTier;
+  tier: OcrAssetId;
   kind: 'recognize' | 'download';
   controller: AbortController;
 }
@@ -57,7 +78,9 @@ function withinSignal<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
 /** Lazy OCR owner. Constructing it does not initialize translation or ONNX Runtime. */
 export class OcrHost {
   private readonly options: OcrHostOptions;
-  private assetsTask: Promise<AssetManager<OcrTier>> | null = null;
+  private assetsTask: Promise<AssetManager<OcrAssetId>> | null = null;
+  /** Text-removal session; loaded on the first request that asks for it. */
+  private inpaintRuntime: InpaintRuntimeLike | null = null;
   private runtimeTask: Promise<OcrRuntimeLike> | null = null;
   private runtimeTier: OcrTier | null = null;
   private runtime: OcrRuntimeLike | null = null;
@@ -78,8 +101,8 @@ export class OcrHost {
     this.options = options;
   }
 
-  async status(tier: OcrTier = DEFAULT_OCR_TIER): Promise<AssetStatus<OcrTier>> {
-    if ((this.runtime || this.runtimeTask) && this.runtimeTier === tier) {
+  async status(tier: OcrAssetId = DEFAULT_OCR_TIER): Promise<AssetStatus<OcrAssetId>> {
+    if ((this.runtime || this.runtimeTask) && isOcrTier(tier) && this.runtimeTier === tier) {
       const entry = OCR_TIER_CATALOG[tier];
       return {
         id: tier,
@@ -97,13 +120,14 @@ export class OcrHost {
     tier: OcrTier,
     image: DecodedOcrImage,
     signal?: AbortSignal,
+    inpaint?: InpaintModelId,
   ): Promise<unknown> {
     const controller = this.track(requestId, 'recognize', tier, signal);
     const timeoutMs = this.options.timeoutMs;
     const boundMs =
-      typeof timeoutMs === 'function'
+      (typeof timeoutMs === 'function'
         ? timeoutMs(tier)
-        : (timeoutMs ?? ocrRecognitionTimeoutMs(tier));
+        : (timeoutMs ?? ocrRecognitionTimeoutMs(tier))) + (inpaint ? INPAINT_EXTRA_TIMEOUT_MS : 0);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const operation = this.queue.then(async () => {
       if (controller.signal.aborted) throw abortError();
@@ -114,7 +138,10 @@ export class OcrHost {
       try {
         const runtime = await this.loadRuntime(tier, controller.signal);
         if (controller.signal.aborted) throw abortError();
-        const recognition = runtime.recognize(image, controller.signal);
+        const recognition = (async () => {
+          const result = await runtime.recognize(image, controller.signal);
+          return inpaint ? this.withInpaint(result, image, inpaint, controller.signal) : result;
+        })();
         const forget = (): void => {
           this.pendingRecognitions.delete(recognition);
         };
@@ -141,7 +168,7 @@ export class OcrHost {
       });
   }
 
-  async download(requestId: string, tier: OcrTier): Promise<AssetStatus<OcrTier>> {
+  async download(requestId: string, tier: OcrAssetId): Promise<AssetStatus<OcrAssetId>> {
     const controller = this.track(requestId, 'download', tier);
     try {
       const assets = await this.assets();
@@ -153,7 +180,7 @@ export class OcrHost {
     }
   }
 
-  async delete(tier: OcrTier): Promise<AssetStatus<OcrTier>> {
+  async delete(tier: OcrAssetId): Promise<AssetStatus<OcrAssetId>> {
     // The inference queue is shared by all tiers. Abort every pending request, not just this
     // tier's: a slow high-tier recognition queued ahead of the delete would otherwise hold the
     // queue (and its ORT session) until its own timeout.
@@ -165,6 +192,7 @@ export class OcrHost {
     // ORT session while its native run is still using the session handle.
     await this.queue;
     if (this.runtimeTier === tier) await this.releaseRuntime();
+    if (this.inpaintRuntime?.model === tier) await this.releaseInpaint();
     const assets = await this.assets();
     await assets.delete(tier);
     return assets.status(tier);
@@ -223,6 +251,7 @@ export class OcrHost {
       // still using the handle is worse than finishing the run on the old store.
       await this.queue;
       await this.releaseRuntime();
+      await this.releaseInpaint();
       // A newer request may have re-created the manager while the runtime was releasing.
       // Only touch the manager that predates this refresh.
       if (this.assetsTask === stale) {
@@ -230,7 +259,7 @@ export class OcrHost {
           try {
             const previous = await stale;
             const current = await this.createAssets();
-            for (const tier of SELECTABLE_OCR_TIERS) {
+            for (const tier of [...SELECTABLE_OCR_TIERS, ...INPAINT_MODEL_IDS]) {
               try {
                 await previous.copyToStore(tier, current.fileStore, { removeSource });
               } catch {
@@ -256,7 +285,7 @@ export class OcrHost {
   private track(
     requestId: string,
     kind: OcrRequest['kind'],
-    tier: OcrTier,
+    tier: OcrAssetId,
     signal?: AbortSignal,
   ): AbortController {
     this.cancel(requestId);
@@ -271,20 +300,20 @@ export class OcrHost {
     if (this.requests.get(requestId)?.controller === controller) this.requests.delete(requestId);
   }
 
-  private assets(): Promise<AssetManager<OcrTier>> {
+  private assets(): Promise<AssetManager<OcrAssetId>> {
     if (!this.assetsTask) this.assetsTask = this.createAssets();
     return this.assetsTask;
   }
 
   /** Resolves the current store without caching, so a refresh can migrate into it. */
-  private createAssets(): Promise<AssetManager<OcrTier>> {
+  private createAssets(): Promise<AssetManager<OcrAssetId>> {
     return this.options.createAssetManager
       ? this.options.createAssetManager()
       : (this.options.createAssetStore?.() ?? OpfsModelFileStore.open()).then(
           (store) =>
-            new AssetManager<OcrTier>({
+            new AssetManager<OcrAssetId>({
               store,
-              bundles: OCR_TIER_CATALOG,
+              bundles: OCR_ASSET_BUNDLES,
               ...(this.options.hasConsent ? { hasConsent: this.options.hasConsent } : {}),
               ...(this.options.onStatus ? { onStatus: this.options.onStatus } : {}),
             }),
@@ -340,6 +369,69 @@ export class OcrHost {
       (runtime) => void Promise.resolve(runtime.release()).catch(() => undefined),
       () => undefined,
     );
+  }
+
+  /**
+   * Text removal never fails the recognition: OCR text is still useful in the panel, and the
+   * page falls back to a flat-color cover. The reason travels with the result instead.
+   */
+  private async withInpaint(
+    result: unknown,
+    image: DecodedOcrImage,
+    model: InpaintModelId,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const recognized = result as OcrResult;
+    if (!recognized || !Array.isArray(recognized.regions) || recognized.regions.length === 0) {
+      return result;
+    }
+    try {
+      const assets = await this.assets();
+      const status = await assets.status(model);
+      if (status.state !== 'ready' && status.state !== 'loaded') {
+        return { ...recognized, inpaintError: 'model-missing' } satisfies OcrResult;
+      }
+      const runtime = await this.loadInpaint(assets, model, signal);
+      const cleaned = await runtime.inpaint(
+        image,
+        recognized.regions.map((region) => region.quad),
+        signal,
+      );
+      if (!cleaned) return { ...recognized, inpaintError: 'too-many-lines' } satisfies OcrResult;
+      const { encodeOcrImage } = await import('./codec');
+      return { ...recognized, cleaned: encodeOcrImage(cleaned) } satisfies OcrResult;
+    } catch (error) {
+      if (isAbortError(error) || signal.aborted) throw abortError();
+      (globalThis as { console: Console }).console.warn('Text removal failed:', error);
+      return { ...recognized, inpaintError: 'failed' } satisfies OcrResult;
+    }
+  }
+
+  private async loadInpaint(
+    assets: AssetManager<OcrAssetId>,
+    model: InpaintModelId,
+    signal: AbortSignal,
+  ): Promise<InpaintRuntimeLike> {
+    if (this.inpaintRuntime?.model === model) return this.inpaintRuntime;
+    await this.releaseInpaint();
+    let runtime: InpaintRuntimeLike;
+    if (this.options.createInpaintRuntime) {
+      runtime = await this.options.createInpaintRuntime(assets, model, signal);
+    } else {
+      const spec = INPAINT_CATALOG[model].spec;
+      const blob = await assets.readFile(model, spec.file.path, signal);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const { InpaintRuntime } = await import('../inpaint/runtime');
+      runtime = await InpaintRuntime.create(model, bytes, signal);
+    }
+    this.inpaintRuntime = runtime;
+    return runtime;
+  }
+
+  private async releaseInpaint(): Promise<void> {
+    const runtime = this.inpaintRuntime;
+    this.inpaintRuntime = null;
+    if (runtime) await Promise.resolve(runtime.release()).catch(() => undefined);
   }
 
   private async releaseRuntime(): Promise<void> {

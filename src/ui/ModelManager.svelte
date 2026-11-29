@@ -9,10 +9,18 @@
   } from '@/engine/model/catalog';
   import {
     DEFAULT_OCR_TIER,
+    OCR_ASSET_BUNDLES,
     OCR_TIER_CATALOG,
     SELECTABLE_OCR_TIERS,
+    type OcrAssetId,
     type OcrTier,
   } from '@/engine/ocr/catalog';
+  import {
+    INPAINT_CATALOG,
+    INPAINT_CHOICES,
+    INPAINT_MODEL_IDS,
+    type InpaintChoice,
+  } from '@/engine/inpaint/catalog';
   import type { AssetStatus } from '@/engine/model/asset';
   import { FOLDER_PERMISSION_ERROR } from '@/engine/model/folder-permission';
   import {
@@ -52,11 +60,13 @@
 
   const models: readonly ModelId[] = SELECTABLE_MODEL_IDS;
   const ocrTiers = SELECTABLE_OCR_TIERS;
-  type AssetTarget = { kind: 'plamo'; id: ModelId } | { kind: 'ocr'; id: OcrTier };
+  type AssetTarget = { kind: 'plamo'; id: ModelId } | { kind: 'ocr'; id: OcrAssetId };
 
   let statuses = $state<Partial<Record<ModelId, ModelStatus>>>({});
-  let ocrStatuses = $state<Partial<Record<OcrTier, AssetStatus<OcrTier>>>>({});
+  let ocrStatuses = $state<Partial<Record<OcrAssetId, AssetStatus<OcrAssetId>>>>({});
   let selectedOcrTier = $state<OcrTier>(DEFAULT_OCR_TIER);
+  let imageInPlace = $state(false);
+  let imageInpaint = $state<InpaintChoice>('off');
   let activeId = $state<ModelId | null>(null);
   let fallback = $state(false);
   let busy = $state<string | null>(null);
@@ -76,8 +86,28 @@
     return id === HIGH_QUALITY_MODEL_ID ? t('modelHigh') : t('modelStandard');
   }
 
-  function ocrLabel(tier: OcrTier): string {
+  function ocrLabel(tier: OcrAssetId): string {
+    if (tier === 'migan') return t('imageInpaintMigan');
+    if (tier === 'lama') return t('imageInpaintLama');
     return tier === 'high' ? t('ocrTierHigh') : t('ocrTierStandard');
+  }
+
+  function inpaintChoiceLabel(choice: InpaintChoice): string {
+    return choice === 'off' ? t('imageInpaintOff') : ocrLabel(choice);
+  }
+
+  async function setInPlace(enabled: boolean) {
+    imageInPlace = enabled;
+    await saveSettings({ imageInPlace: enabled }).catch(() => null);
+  }
+
+  async function selectInpaint(choice: InpaintChoice) {
+    if (busy !== null) return;
+    imageInpaint = choice;
+    await saveSettings({ imageInpaint: choice }).catch(() => null);
+    if (choice === 'off') return;
+    const state = ocrStatuses[choice]?.state;
+    if (state !== 'ready' && state !== 'loaded') await download({ kind: 'ocr', id: choice });
   }
 
   function apply(status: ModelStatus) {
@@ -101,7 +131,7 @@
     if (engine) activeId = engine.model.id;
   }
 
-  function applyOcr(status: AssetStatus<OcrTier>) {
+  function applyOcr(status: AssetStatus<OcrAssetId>) {
     ocrStatuses = { ...ocrStatuses, [status.id]: status };
   }
 
@@ -110,14 +140,14 @@
     return error;
   }
 
-  function markOcrFolderBlocked(tier: OcrTier): void {
+  function markOcrFolderBlocked(tier: OcrAssetId): void {
     ocrStatuses = {
       ...ocrStatuses,
       [tier]: {
         id: tier,
         state: 'error',
         received: 0,
-        total: OCR_TIER_CATALOG[tier].size,
+        total: OCR_ASSET_BUNDLES[tier].size,
         progress: 0,
         error: FOLDER_PERMISSION_ERROR,
       },
@@ -157,13 +187,17 @@
     }
     statuses = next;
     const ocrNext = { ...ocrStatuses };
-    for (const tier of ocrTiers) {
+    for (const tier of [...ocrTiers, ...INPAINT_MODEL_IDS]) {
       const status = await requestOcrInspect(tier);
       if (status) ocrNext[tier] = status;
     }
     ocrStatuses = ocrNext;
     const stored = await loadSettings().catch(() => null);
-    if (stored) selectedOcrTier = stored.selectedOcrTier;
+    if (stored) {
+      selectedOcrTier = stored.selectedOcrTier;
+      imageInPlace = stored.imageInPlace;
+      imageInpaint = stored.imageInpaint;
+    }
   }
 
   /** Returns false when a linked folder still needs a grant; OPFS is not a silent fallback. */
@@ -414,60 +448,101 @@
   <p class="muted">{t('ocrTierSwitchHint')}</p>
   <ul class="models">
     {#each ocrTiers as tier (tier)}
-      {@const status = ocrStatuses[tier]}
-      {@const state = status?.state ?? 'absent'}
-      {@const downloading = state === 'downloading' || state === 'verifying'}
-      <li>
-        <div class="summary">
-          <strong>{ocrLabel(tier)}</strong>
-          <span class="muted">{formatByteSize(OCR_TIER_CATALOG[tier].size)}</span>
-          {#if selectedOcrTier === tier && (state === 'ready' || state === 'loaded')}
-            <span class="badge">{t('modelInUse')}</span>
-          {/if}
-        </div>
-        {#if status && (downloading || state === 'partial' || state === 'loading')}
-          <p class="muted">{formatByteSize(status.received)} / {formatByteSize(status.total)}</p>
-        {/if}
-        {#if status?.error}
-          {@const message = ocrErrorText(status.error)}
-          {#if message}
-            <p class="error" role="alert">{message}</p>
-          {/if}
-        {/if}
-        <div class="actions">
-          {#if downloading}
-            <button class="button secondary" type="button" onclick={() => requestOcrCancel(tier)}>
-              {t('downloadCancel')}
-            </button>
-          {:else if state !== 'ready' && state !== 'loaded' && state !== 'loading'}
-            <button
-              class="button"
-              type="button"
-              aria-label={`${ocrLabel(tier)} ${state === 'partial' ? t('downloadResume') : t('modelDownload')}`}
-              disabled={busy !== null}
-              onclick={() => download({ kind: 'ocr', id: tier })}
-            >
-              {state === 'partial' ? t('downloadResume') : t('modelDownload')}
-            </button>
-          {:else if state === 'loading'}
-            <p class="muted">{t('runtimeLoading')}</p>
-          {/if}
-          {#if state !== 'absent'}
-            <button
-              class="button secondary"
-              type="button"
-              aria-label={`${ocrLabel(tier)} ${t('modelDelete')}`}
-              disabled={busy !== null}
-              onclick={() => remove({ kind: 'ocr', id: tier })}
-            >
-              {t('modelDelete')}
-            </button>
-          {/if}
-        </div>
-      </li>
+      {@render assetRow(tier, OCR_TIER_CATALOG[tier].size, selectedOcrTier === tier)}
     {/each}
   </ul>
 </section>
+
+<section class="ocr-models" aria-labelledby="image-in-place-heading">
+  <h3 id="image-in-place-heading">{t('imageInPlaceHeading')}</h3>
+  <p class="muted">{t('imageInPlaceDescription')}</p>
+  <label class="toggle">
+    <input
+      type="checkbox"
+      checked={imageInPlace}
+      onchange={(event) => setInPlace((event.currentTarget as HTMLInputElement).checked)}
+    />
+    <span>{t('imageInPlaceToggle')}</span>
+  </label>
+  <div class="ocr-tiers" role="radiogroup" aria-label={t('imageInpaintLabel')}>
+    <span>{t('imageInpaintLabel')}</span>
+    {#each INPAINT_CHOICES as choice (choice)}
+      <label>
+        <input
+          type="radio"
+          name="image-inpaint"
+          value={choice}
+          checked={imageInpaint === choice}
+          disabled={busy !== null || !imageInPlace}
+          onchange={() => selectInpaint(choice)}
+        />
+        <span>{inpaintChoiceLabel(choice)}</span>
+        {#if choice !== 'off'}
+          <span class="muted">{formatByteSize(INPAINT_CATALOG[choice].size)}</span>
+        {/if}
+      </label>
+    {/each}
+  </div>
+  <ul class="models">
+    {#each INPAINT_MODEL_IDS as id (id)}
+      {@render assetRow(id, INPAINT_CATALOG[id].size, imageInPlace && imageInpaint === id)}
+    {/each}
+  </ul>
+</section>
+
+{#snippet assetRow(tier: OcrAssetId, size: number, inUse: boolean)}
+  {@const status = ocrStatuses[tier]}
+  {@const state = status?.state ?? 'absent'}
+  {@const downloading = state === 'downloading' || state === 'verifying'}
+  <li>
+    <div class="summary">
+      <strong>{ocrLabel(tier)}</strong>
+      <span class="muted">{formatByteSize(size)}</span>
+      {#if inUse && (state === 'ready' || state === 'loaded')}
+        <span class="badge">{t('modelInUse')}</span>
+      {/if}
+    </div>
+    {#if status && (downloading || state === 'partial' || state === 'loading')}
+      <p class="muted">{formatByteSize(status.received)} / {formatByteSize(status.total)}</p>
+    {/if}
+    {#if status?.error}
+      {@const message = ocrErrorText(status.error)}
+      {#if message}
+        <p class="error" role="alert">{message}</p>
+      {/if}
+    {/if}
+    <div class="actions">
+      {#if downloading}
+        <button class="button secondary" type="button" onclick={() => requestOcrCancel(tier)}>
+          {t('downloadCancel')}
+        </button>
+      {:else if state !== 'ready' && state !== 'loaded' && state !== 'loading'}
+        <button
+          class="button"
+          type="button"
+          aria-label={`${ocrLabel(tier)} ${state === 'partial' ? t('downloadResume') : t('modelDownload')}`}
+          disabled={busy !== null}
+          onclick={() => download({ kind: 'ocr', id: tier })}
+        >
+          {state === 'partial' ? t('downloadResume') : t('modelDownload')}
+        </button>
+      {:else if state === 'loading'}
+        <p class="muted">{t('runtimeLoading')}</p>
+      {/if}
+      {#if state !== 'absent'}
+        <button
+          class="button secondary"
+          type="button"
+          aria-label={`${ocrLabel(tier)} ${t('modelDelete')}`}
+          disabled={busy !== null}
+          onclick={() => remove({ kind: 'ocr', id: tier })}
+        >
+          {t('modelDelete')}
+        </button>
+      {/if}
+    </div>
+  </li>
+{/snippet}
 
 <style>
   .ocr-models {
@@ -480,6 +555,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-3);
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
   }
 
   .ocr-tiers label {

@@ -2,10 +2,11 @@ import { browser, type Browser } from 'wxt/browser';
 import { bindPortDisconnectCleanup, readRuntimeLastError } from '@/shared/runtime-last-error';
 import { abortError, EngineError, isAbortError } from '@/engine/errors';
 import type { ModelId } from '@/engine/model/catalog';
-import type { OcrTier } from '@/engine/ocr/catalog';
+import type { OcrAssetId, OcrTier } from '@/engine/ocr/catalog';
+import type { InpaintModelId } from '@/engine/inpaint/catalog';
 import type { OcrResult } from '@/engine/ocr/types';
 import type { AssetStatus } from '@/engine/model/asset';
-import { isOcrResult, isOcrStatus } from '@/shared/ocr';
+import { isOcrAssetStatus, isOcrResult } from '@/shared/ocr';
 import {
   ENGINE_HOST_PORT,
   MODEL_STATUS_PROGRESS_ID,
@@ -140,8 +141,8 @@ export class EngineClient {
   private readonly pending = new Map<string, PendingRequest>();
   private readonly streams = new Map<string, ChunkStream<TranslationChunk>>();
   private readonly progress = new Map<string, (status: ModelStatus) => void>();
-  private readonly ocrProgress = new Map<string, (status: AssetStatus<OcrTier>) => void>();
-  private readonly ocrStatusListeners = new Set<(status: AssetStatus<OcrTier>) => void>();
+  private readonly ocrProgress = new Map<string, (status: AssetStatus<OcrAssetId>) => void>();
+  private readonly ocrStatusListeners = new Set<(status: AssetStatus<OcrAssetId>) => void>();
   private readonly modelMarks = new Map<string, ModelStatus>();
   private readonly modelStatusListeners = new Set<(status: ModelStatus) => void>();
   private sourceKey = '';
@@ -195,18 +196,18 @@ export class EngineClient {
     return value;
   }
 
-  async ocrStatus(tier: OcrTier): Promise<AssetStatus<OcrTier>> {
+  async ocrStatus(tier: OcrAssetId): Promise<AssetStatus<OcrAssetId>> {
     await this.ensureSource();
     // A status poll is cheap, but an OCR run owns the host's main thread between pipeline
     // yields. While one is in flight, wait for the page bound instead of racing it; the
     // OCR-busy timeout guard in request() keeps the port attached in either case.
     const timeoutMs = this.activeRecognitions > 0 ? OCR_PAGE_TIMEOUT_MS : 15_000;
     const value = await this.request({ type: 'ocr-status', tier }, { timeoutMs });
-    if (!isOcrStatus(value)) throw hostError('The OCR host returned an invalid status.');
+    if (!isOcrAssetStatus(value)) throw hostError('The OCR host returned an invalid status.');
     return value;
   }
 
-  async deleteOcr(tier: OcrTier): Promise<AssetStatus<OcrTier>> {
+  async deleteOcr(tier: OcrAssetId): Promise<AssetStatus<OcrAssetId>> {
     // The host cancels the shared queue before deleting, but a native run can still take the
     // high-tier bound to settle. Retrying or dropping the port here would disconnect every
     // other caller from a host that is still alive and still deleting.
@@ -214,11 +215,11 @@ export class EngineClient {
       { type: 'ocr-delete', tier },
       { timeoutMs: OCR_DELETE_TIMEOUT_MS, retry: false, recover: false, keepPort: true },
     );
-    if (!isOcrStatus(value)) throw hostError('The OCR host returned an invalid status.');
+    if (!isOcrAssetStatus(value)) throw hostError('The OCR host returned an invalid status.');
     return value;
   }
 
-  onOcrStatus(listener: (status: AssetStatus<OcrTier>) => void): () => void {
+  onOcrStatus(listener: (status: AssetStatus<OcrAssetId>) => void): () => void {
     this.ocrStatusListeners.add(listener);
     return () => this.ocrStatusListeners.delete(listener);
   }
@@ -408,9 +409,9 @@ export class EngineClient {
   }
 
   async downloadOcr(
-    tier: OcrTier,
-    options: { signal: AbortSignal; onProgress?: (status: AssetStatus<OcrTier>) => void },
-  ): Promise<AssetStatus<OcrTier>> {
+    tier: OcrAssetId,
+    options: { signal: AbortSignal; onProgress?: (status: AssetStatus<OcrAssetId>) => void },
+  ): Promise<AssetStatus<OcrAssetId>> {
     const requestId = createRequestId();
     if (options.onProgress) this.ocrProgress.set(requestId, options.onProgress);
     const cancel = (): void => this.sendRaw({ type: 'ocr-cancel', requestId });
@@ -425,7 +426,7 @@ export class EngineClient {
         0,
         options.signal,
       );
-      if (!isOcrStatus(value)) throw hostError('The OCR host returned an invalid status.');
+      if (!isOcrAssetStatus(value)) throw hostError('The OCR host returned an invalid status.');
       return value;
     } catch (error) {
       if (options.signal.aborted || isAbortError(error)) throw abortError();
@@ -440,6 +441,7 @@ export class EngineClient {
     tier: OcrTier,
     image: OcrRecognizeRequest['image'],
     signal: AbortSignal,
+    inpaint?: InpaintModelId,
   ): Promise<OcrResult> {
     const requestId = createRequestId();
     const cancel = (): void => this.sendRaw({ type: 'ocr-cancel', requestId });
@@ -453,8 +455,14 @@ export class EngineClient {
       if (signal.aborted) throw abortError();
       const value = await this.roundTrip(
         port,
-        { type: 'ocr-recognize', requestId, tier, image } satisfies OcrRecognizeRequest,
-        ocrRecognitionTimeoutMs(tier),
+        {
+          type: 'ocr-recognize',
+          requestId,
+          tier,
+          image,
+          ...(inpaint ? { inpaint } : {}),
+        } satisfies OcrRecognizeRequest,
+        ocrRecognitionTimeoutMs(tier, inpaint),
       );
       if (!isOcrResult(value)) throw hostError('The OCR host returned an invalid result.');
       return value;

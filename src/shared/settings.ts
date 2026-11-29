@@ -1,6 +1,7 @@
 import { DEFAULT_MODEL_ID, type ModelId } from '@/engine/model/catalog';
 import { normalizeSelectedModelId } from '@/engine/model/selection';
 import { DEFAULT_OCR_TIER, isOcrTier, type OcrTier } from '@/engine/ocr/catalog';
+import { isInpaintChoice, type InpaintChoice } from '@/engine/inpaint/catalog';
 import type { GlossaryEntry } from '@/engine/types';
 import {
   DEFAULT_LOCAL_SERVER_PARALLEL,
@@ -325,6 +326,10 @@ export interface Settings {
   selectedModelId: ModelId;
   /** PP-OCRv6 detector/recognizer pair used by scanned PDF and image translation. */
   selectedOcrTier: OcrTier;
+  /** Draw image translations over the recognized text, not only in the popup. */
+  imageInPlace: boolean;
+  /** Model that erases recognized text under in-place translations; `off` uses a flat cover. */
+  imageInpaint: InpaintChoice;
   /**
    * Where PLaMo requests run. `in-browser` is the packaged wllama engine. `local-server` is
    * an OpenAI-compatible process the user started (mlx_lm.server, LM Studio, …).
@@ -401,6 +406,8 @@ export type SettingsPatch = Partial<
     | 'composePlacement'
     | 'selectedModelId'
     | 'selectedOcrTier'
+    | 'imageInPlace'
+    | 'imageInpaint'
     | 'engineSource'
     | 'localServerUrl'
     | 'localServerModel'
@@ -447,6 +454,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   composePlacement: 'above',
   selectedModelId: DEFAULT_MODEL_ID,
   selectedOcrTier: DEFAULT_OCR_TIER,
+  imageInPlace: false,
+  imageInpaint: 'off',
   engineSource: 'in-browser',
   localServerUrl: DEFAULT_LOCAL_SERVER_URL,
   localServerModel: '',
@@ -518,6 +527,8 @@ export function normalizeSettings(value: unknown, uiLanguage: string): Settings 
     composePlacement: isComposePlacement(value.composePlacement) ? value.composePlacement : 'above',
     selectedModelId: normalizeSelectedModelId(value.selectedModelId),
     selectedOcrTier: isOcrTier(value.selectedOcrTier) ? value.selectedOcrTier : DEFAULT_OCR_TIER,
+    imageInPlace: value.imageInPlace === true,
+    imageInpaint: isInpaintChoice(value.imageInpaint) ? value.imageInpaint : 'off',
     engineSource: isEngineSource(value.engineSource) ? value.engineSource : 'in-browser',
     localServerUrl: normalizeServerUrl(
       typeof value.localServerUrl === 'string' ? value.localServerUrl : DEFAULT_LOCAL_SERVER_URL,

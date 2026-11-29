@@ -1,4 +1,10 @@
-import { assetBundleSize, type AssetFile, type AssetPin } from '../model/asset.ts';
+import {
+  assetBundleSize,
+  type AssetBundle,
+  type AssetFile,
+  type AssetPin,
+} from '../model/asset.ts';
+import { INPAINT_CATALOG, isInpaintModelId, type InpaintModelId } from '../inpaint/catalog.ts';
 
 export type OcrModelId = 'tiny_det' | 'small_det' | 'medium_det' | 'small_rec' | 'medium_rec';
 export type OcrModelRole = 'det' | 'rec';
@@ -120,3 +126,16 @@ export const OCR_CHARSET = Object.freeze({
   size: 74_947,
   sha256: 'b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d',
 });
+
+/**
+ * Everything the OCR host downloads and stores: the PP-OCRv6 tiers plus the optional
+ * text-removal models used by in-place image translation. Recognition only takes a tier.
+ */
+export type OcrAssetId = OcrTier | InpaintModelId;
+
+export const OCR_ASSET_BUNDLES: Readonly<Record<OcrAssetId, AssetBundle<OcrAssetId>>> =
+  Object.freeze({ ...OCR_TIER_CATALOG, ...INPAINT_CATALOG });
+
+export function isOcrAssetId(value: unknown): value is OcrAssetId {
+  return isOcrTier(value) || isInpaintModelId(value);
+}
