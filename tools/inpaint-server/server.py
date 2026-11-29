@@ -217,7 +217,19 @@ def inpaint(
     return out, len(tiles)
 
 
-def open_session(path: Path, wanted: str | None):
+def describe(error: BaseException) -> str:
+    # On a non-English Windows, onnxruntime's DirectML errors can arrive as undecodable bytes
+    # (the UnicodeDecodeError then hides the real failure); keep whatever is printable.
+    try:
+        return f"{type(error).__name__}: {error}"
+    except Exception:  # noqa: BLE001
+        return type(error).__name__
+
+
+def open_session(path: Path, wanted: str | None, model: str):
+    """First backend that loads the model and also runs it: a GPU backend can accept a
+    model and still reject one of its operators at run time (DirectML on LaMa's FFC
+    MatMul), so each candidate does a warm-up inpaint before it is used."""
     import onnxruntime as ort
 
     available = ort.get_available_providers()
@@ -225,22 +237,40 @@ def open_session(path: Path, wanted: str | None):
         order = [PROVIDER_ALIASES.get(wanted.lower(), wanted), "CPUExecutionProvider"]
     else:
         order = PROVIDER_ORDER
-    last_error: Exception | None = None
+    failures: list[str] = []
     for provider in [p for p in order if p in available]:
-        options = ort.SessionOptions()
-        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        if provider == "DmlExecutionProvider":
-            # DirectML needs these off.
-            options.enable_mem_pattern = False
-            options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        providers = [provider] if provider == "CPUExecutionProvider" else [provider, "CPUExecutionProvider"]
-        try:
-            session = ort.InferenceSession(str(path), sess_options=options, providers=providers)
-            return session, session.get_providers()[0]
-        except Exception as error:  # noqa: BLE001 - try the next backend
-            print(f"[inpaint] {provider} failed: {error}", file=sys.stderr)
-            last_error = error
-    raise RuntimeError(f"No usable onnxruntime backend among {available}: {last_error}")
+        levels = [ort.GraphOptimizationLevel.ORT_ENABLE_ALL]
+        if provider != "CPUExecutionProvider":
+            # Graph fusions sometimes produce node shapes a GPU backend rejects; unfused
+            # graphs run slower on the GPU but still far faster than the CPU.
+            levels.append(ort.GraphOptimizationLevel.ORT_DISABLE_ALL)
+        for level in levels:
+            options = ort.SessionOptions()
+            options.graph_optimization_level = level
+            options.log_severity_level = 3
+            if provider == "DmlExecutionProvider":
+                # DirectML needs these off.
+                options.enable_mem_pattern = False
+                options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            providers = (
+                [provider]
+                if provider == "CPUExecutionProvider"
+                else [provider, "CPUExecutionProvider"]
+            )
+            label = f"{provider} ({'optimized' if level == ort.GraphOptimizationLevel.ORT_ENABLE_ALL else 'unoptimized'})"
+            try:
+                session = ort.InferenceSession(str(path), sess_options=options, providers=providers)
+                forward = session_forward(session)
+                started = time.perf_counter()
+                warm = np.full((256, 256, 3), 200, dtype=np.uint8)
+                inpaint(model, forward, warm, [Box(100, 120, 60, 16)])
+                warm_ms = (time.perf_counter() - started) * 1000
+                return session, forward, session.get_providers()[0], label, warm_ms
+            except Exception as error:  # noqa: BLE001 - try the next backend
+                message = describe(error)
+                print(f"[inpaint] {label} cannot run {model}: {message[:300]}", file=sys.stderr, flush=True)
+                failures.append(f"{label}: {message[:200]}")
+    raise RuntimeError("No usable onnxruntime backend:\n  " + "\n  ".join(failures))
 
 
 def session_forward(session) -> Forward:
@@ -393,8 +423,9 @@ def make_handler(service: Service, port: int):
             except ValueError as error:
                 self._json(400, {"error": str(error)})
             except Exception as error:  # noqa: BLE001 - report, keep serving
-                print(f"[inpaint] failed: {error!r}", file=sys.stderr, flush=True)
-                self._json(500, {"error": str(error)})
+                message = describe(error)
+                print(f"[inpaint] failed: {message}", file=sys.stderr, flush=True)
+                self._json(500, {"error": message})
 
     return Handler
 
@@ -415,18 +446,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not path.is_file():
         print(f"Missing {path}. Run the setup script first.", file=sys.stderr)
         return 1
-    session, provider = open_session(path, args.provider)
-    forward = session_forward(session)
+    _session, forward, provider, label, warm_ms = open_session(path, args.provider, args.model)
     service = Service(args.model, forward, provider)
-
-    # Warm up: the first run compiles kernels and can take several seconds.
-    started = time.perf_counter()
-    warm = np.full((256, 256, 3), 200, dtype=np.uint8)
-    inpaint(args.model, forward, warm, [Box(100, 120, 60, 16)])
-    print(
-        f"[inpaint] {args.model} on {provider}, warm-up {(time.perf_counter() - started) * 1000:.0f} ms",
-        flush=True,
-    )
+    print(f"[inpaint] {args.model} on {label}, warm-up {warm_ms:.0f} ms", flush=True)
 
     server_class = ThreadingHTTPServer
     if ":" in args.host:

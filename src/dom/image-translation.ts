@@ -85,6 +85,8 @@ export interface ImageTranslationLabels {
   inpaintServerFailed?: string;
   /** Tooltip on a drawn translation: drag to move, double-click to put back. */
   moveTranslation?: string;
+  /** Tooltip on the panel heading: drag to move the panel. */
+  movePanel?: string;
 }
 
 /** Where the OCR pixels sit inside the image element, as fractions of its box. */
@@ -411,6 +413,8 @@ export class ImageTranslationController {
   private lastAnchor: Pick<Box, 'left' | 'top' | 'right' | 'bottom'> | null = null;
   /** In-place translation layer drawn over the image itself. */
   private overlayHost: HTMLElement | null = null;
+  /** Where the reader dragged the panel, relative to where it would sit by the image. */
+  private panelOffset = { dx: 0, dy: 0 };
   /** What the overlay canvas shows, to redraw it over the text-removed image. */
   private overlayDrawing: {
     context: CanvasRenderingContext2D;
@@ -445,6 +449,7 @@ export class ImageTranslationController {
       document.defaultView?.cancelAnimationFrame?.(this.overlayDrawing.frame);
     }
     this.overlayDrawing = null;
+    this.panelOffset = { dx: 0, dy: 0 };
     this.placement = null;
     this.overlayShown = true;
     this.anchorElement = null;
@@ -783,13 +788,64 @@ export class ImageTranslationController {
       },
       viewport,
     );
-    this.host.style.left = String(Math.round(box.left)) + 'px';
-    this.host.style.top = String(Math.round(box.top)) + 'px';
+    // The reader may have dragged the panel off the image; keep it on screen.
+    const cardWidth = this.parts.card.offsetWidth || FALLBACK_CARD_WIDTH_PX;
+    const cardHeight = this.parts.card.offsetHeight || FALLBACK_CARD_HEIGHT_PX;
+    const left = Math.min(
+      Math.max(0, box.left + this.panelOffset.dx),
+      Math.max(0, viewport.width - Math.min(cardWidth, viewport.width)),
+    );
+    const top = Math.min(
+      Math.max(0, box.top + this.panelOffset.dy),
+      Math.max(0, viewport.height - Math.min(cardHeight, viewport.height)),
+    );
+    this.host.style.left = String(Math.round(left)) + 'px';
+    this.host.style.top = String(Math.round(top)) + 'px';
     if (this.width > 0) {
       const rightAnchored = anchor.right > viewport.width * 0.5 || box.left < anchor.left;
       this.parts.resizeLeft.hidden = !rightAnchored;
       this.parts.resizeLeft.tabIndex = rightAnchored ? 0 : -1;
     }
+  }
+
+  /**
+   * The heading moves the panel, for when it hides the image. The offset is kept relative
+   * to the image, so the panel still follows it on scroll. Double-click puts it back.
+   */
+  private bindPanelDrag(handle: HTMLElement): void {
+    handle.style.cursor = 'move';
+    handle.style.userSelect = 'none';
+    handle.style.touchAction = 'none';
+    if (this.options.labels.movePanel) handle.title = this.options.labels.movePanel;
+    let start: { x: number; y: number; dx: number; dy: number; pointer: number } | null = null;
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      start = { x: event.clientX, y: event.clientY, ...this.panelOffset, pointer: event.pointerId };
+      handle.setPointerCapture?.(event.pointerId);
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (!start || event.pointerId !== start.pointer) return;
+      event.preventDefault();
+      this.panelOffset = {
+        dx: start.dx + event.clientX - start.x,
+        dy: start.dy + event.clientY - start.y,
+      };
+      this.reposition();
+    });
+    const end = (event: PointerEvent): void => {
+      if (!start || event.pointerId !== start.pointer) return;
+      start = null;
+      handle.releasePointerCapture?.(event.pointerId);
+    };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('dblclick', (event) => {
+      event.preventDefault();
+      this.panelOffset = { dx: 0, dy: 0 };
+      this.reposition();
+    });
   }
 
   private applyWidth(widthEm: number): void {
@@ -940,6 +996,7 @@ export class ImageTranslationController {
     const kicker = doc.createElement('p');
     kicker.className = 'kicker';
     kicker.textContent = this.options.labels.heading;
+    this.bindPanelDrag(kicker);
     const body = doc.createElement('p');
     body.className = 'body translation';
     body.setAttribute('aria-live', 'polite');

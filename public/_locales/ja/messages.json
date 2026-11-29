@@ -1974,6 +1974,10 @@
     "message": "ドラッグで訳文を移動できます。ダブルクリックで元の位置に戻ります。",
     "description": "Tooltip on a translation drawn over an image."
   },
+  "imageMovePanel": {
+    "message": "ドラッグでこのパネルを移動できます。ダブルクリックで元の位置に戻ります。",
+    "description": "Tooltip on the image translation panel heading."
+  },
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."

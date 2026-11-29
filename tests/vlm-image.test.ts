@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { snapVlmBlocks, vlmBoxToRect } from '@/dom/vlm-snap';
+import { alignVlmBoxes, snapVlmBlocks, vlmBoxToRect } from '@/dom/vlm-snap';
 import {
   chatBody,
   completeOnServer,
@@ -199,6 +199,46 @@ describe('snapVlmBlocks', () => {
     const snapped = snapVlmBlocks(vlm, det, W, H);
     expect(snapped.blocks[0]!.lineBoxes).toHaveLength(1);
     expect(snapped.unclaimed).toEqual([{ x: 120, y: 1150, width: 30, height: 15 }]);
+  });
+
+  it('corrects model boxes squeezed along one axis before snapping', () => {
+    const width = 1300;
+    const height = 460;
+    const rects: Array<[number, number, number, number]> = [
+      [220, 130, 210, 30],
+      [490, 150, 130, 30],
+      [770, 150, 150, 30],
+      [1060, 150, 200, 30],
+      [220, 270, 220, 25],
+      [490, 270, 220, 25],
+      [770, 270, 220, 25],
+      [650, 360, 180, 25],
+      [930, 425, 300, 25],
+    ];
+    // The model reports y * 0.82 + 10: everything sits too high, more so further down.
+    const vlm = rects.map(([x, y, w, h], index) => ({
+      box: [
+        ((y * 0.82 + 10) / height) * 1000,
+        (x / width) * 1000,
+        (((y + h) * 0.82 + 10) / height) * 1000,
+        ((x + w) / width) * 1000,
+      ] as [number, number, number, number],
+      translation: String(index),
+    }));
+    const fit = alignVlmBoxes(
+      vlm.map((item) => vlmBoxToRect(item.box, width, height)),
+      rects.map(([x, y, w, h]) => ({ x, y, width: w, height: h })),
+      width,
+      height,
+    );
+    expect(fit.y.scale).toBeCloseTo(1 / 0.82, 1);
+    expect(fit.x.scale).toBe(1);
+    const snapped = snapVlmBlocks(vlm, detection(rects), width, height);
+    expect(snapped.blocks.every((block) => block.cover !== true)).toBe(true);
+    expect(snapped.unclaimed).toHaveLength(0);
+    // A well-placed reading stays as it is.
+    const exact = rects.map(([x, y, w, h]) => ({ x, y, width: w, height: h }));
+    expect(alignVlmBoxes(exact, exact, width, height).y).toEqual({ scale: 1, offset: 0 });
   });
 
   it('keeps a model-only block with padding and a flat cover', () => {

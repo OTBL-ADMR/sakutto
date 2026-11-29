@@ -861,6 +861,7 @@ export function contentMain(): void {
           inpaintFailed: t('imageInpaintFailed'),
           inpaintServerFailed: t('imageInpaintServerFailed'),
           moveTranslation: t('imageMoveTranslation'),
+          movePanel: t('imageMovePanel'),
         },
         onWidthChange: (width) => void saveSettings({ imagePopupWidth: width }),
       });

@@ -660,7 +660,10 @@ export function layoutOverlay(
       block.lineBoxes.length > 0 ? unionRect(block.lineBoxes) : block.box,
     );
     // Stay inside the speech bubble: shrink before spilling over its outline.
-    const candidates = bubbleBoxes(original, block, background);
+    // A model-only block has no glyph geometry to grow from: keep to its own box.
+    const candidates = block.cover
+      ? { grown: block.box, widest: null }
+      : bubbleBoxes(original, block, background);
     const fitIn = (rect: Rect): FittedText => {
       const first = fitText(translation, rect, block.lineSize, measure);
       return first.overflow

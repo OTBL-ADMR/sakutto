@@ -101,6 +101,79 @@ export function vlmBoxToRect(
   return rect.width > 1 && rect.height > 1 ? rect : null;
 }
 
+/** `value * scale + offset` along one axis, in image pixels. */
+export interface AxisMap {
+  scale: number;
+  offset: number;
+}
+
+function iou(a: Rect, b: Rect): number {
+  const shared = intersection(a, b);
+  if (shared <= 0) return 0;
+  return shared / (a.width * a.height + b.width * b.height - shared);
+}
+
+function mapRect(rect: Rect, x: AxisMap, y: AxisMap): Rect {
+  return {
+    x: rect.x * x.scale + x.offset,
+    y: rect.y * y.scale + y.offset,
+    width: rect.width * x.scale,
+    height: rect.height * y.scale,
+  };
+}
+
+/**
+ * Corrects a systematic skew of the model's boxes against the detector. On some images
+ * (wide diagrams) the model's coordinates come back squeezed or shifted along one axis,
+ * so every box sits above its text and claims the wrong blocks. Searches a scale and an
+ * offset per axis that best line the boxes up with detected blocks, and keeps the identity
+ * unless the fit is clearly better.
+ */
+export function alignVlmBoxes(
+  boxes: readonly (Rect | null)[],
+  detected: readonly Rect[],
+  width: number,
+  height: number,
+): { x: AxisMap; y: AxisMap } {
+  const identity = { x: { scale: 1, offset: 0 }, y: { scale: 1, offset: 0 } };
+  const present = boxes.filter((box): box is Rect => box !== null);
+  if (present.length < 2 || detected.length < 2) return identity;
+  const score = (x: AxisMap, y: AxisMap): number => {
+    let total = 0;
+    for (const box of present) {
+      const mapped = mapRect(box, x, y);
+      let best = 0;
+      for (const target of detected) best = Math.max(best, iou(mapped, target));
+      total += best;
+    }
+    return total;
+  };
+  const search = (fixed: AxisMap, axis: 'x' | 'y', size: number, start: AxisMap): AxisMap => {
+    let best = start;
+    let bestScore = axis === 'x' ? score(start, fixed) : score(fixed, start);
+    for (let scale = 0.7; scale <= 1.4001; scale += 0.02) {
+      for (let shift = -0.25; shift <= 0.2501; shift += 0.005) {
+        const candidate = { scale, offset: shift * size };
+        const value = axis === 'x' ? score(candidate, fixed) : score(fixed, candidate);
+        if (value > bestScore + 1e-9) {
+          best = candidate;
+          bestScore = value;
+        }
+      }
+    }
+    return best;
+  };
+  let y = search(identity.x, 'y', height, identity.y);
+  const x = search(y, 'x', width, identity.x);
+  y = search(x, 'y', height, y);
+  const before = score(identity.x, identity.y);
+  const after = score(x, y);
+  // Only a clear improvement: a well-placed reading must not drift.
+  return after >= before * 1.2 && after - before >= 0.3 * present.length * 0.5
+    ? { x, y }
+    : identity;
+}
+
 export function snapVlmBlocks(
   vlm: readonly ImageVlmBlock[],
   detection: OcrResult | null,
@@ -108,7 +181,16 @@ export function snapVlmBlocks(
   height: number,
 ): SnappedBlocks {
   const detected = detection ? groupBlocks(detection, { requireText: false }) : [];
-  const boxes = vlm.map((block) => (block.box ? vlmBoxToRect(block.box, width, height) : null));
+  const raw = vlm.map((block) => (block.box ? vlmBoxToRect(block.box, width, height) : null));
+  const fit = alignVlmBoxes(
+    raw,
+    detected.map((block) => block.box),
+    width,
+    height,
+  );
+  const boxes = raw.map((box) =>
+    box ? clampRect(mapRect(box, fit.x, fit.y), width, height) : null,
+  );
   // Model boxes come out short, mostly along a vertical column: reach further down there.
   const reach = boxes.map((box) =>
     box
@@ -173,13 +255,20 @@ export function snapVlmBlocks(
         text: item.text ?? '',
       };
     } else if (box) {
-      const padded = pad(box, box.width * 0.2, box.height * 0.2, width, height);
+      // A little padding: model boxes hug loosely, but a wide cover hides the neighbours.
+      const padded = pad(box, box.width * 0.08, box.height * 0.08, width, height);
+      const vertical = box.height > box.width * 1.5;
+      // The source's line count sets the glyph size; the box alone would make one giant line.
+      const lines = Math.max(
+        1,
+        (item.text ?? '').split('\n').filter((line) => line.trim().length > 0).length,
+      );
       block = {
         id,
-        orientation: padded.height > padded.width * 1.5 ? 'vertical' : 'horizontal',
+        orientation: vertical ? 'vertical' : 'horizontal',
         box: padded,
         lineBoxes: [padded],
-        lineSize: Math.max(8, Math.min(padded.width, padded.height) * 0.6),
+        lineSize: Math.max(8, ((vertical ? box.width : box.height) / lines) * 0.85),
         text: item.text ?? '',
         cover: true,
       };

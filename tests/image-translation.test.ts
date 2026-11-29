@@ -398,6 +398,38 @@ describe('ImageTranslationController bubble', () => {
     controller.close();
   });
 
+  it('moves the panel by its heading and puts it back on double-click', async () => {
+    image();
+    stubCanvas();
+    const controller = new ImageTranslationController({
+      labels: { ...labels, movePanel: 'Drag to move' },
+      recognize: vi.fn(async () => ocr),
+      translate: vi.fn(async function* () {
+        yield { id: 'line-0', final: 'translated', engine: 'plamo' } as const;
+      }),
+      loadSettings: async () => settings(),
+    });
+    await controller.start('https://example.test/scan.png');
+    const host = document.querySelector<HTMLElement>('[data-sakutto-image-translation]')!;
+    const heading = uiShadow(host)!.querySelector<HTMLElement>('.kicker')!;
+    expect(heading.title).toBe('Drag to move');
+    const left = Number.parseFloat(host.style.left);
+    const top = Number.parseFloat(host.style.top);
+    const pointer = (type: string, x: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      return event;
+    };
+    heading.dispatchEvent(pointer('pointerdown', 100, 100));
+    heading.dispatchEvent(pointer('pointermove', 160, 180));
+    heading.dispatchEvent(pointer('pointerup', 160, 180));
+    expect(Number.parseFloat(host.style.left)).toBe(left + 60);
+    expect(Number.parseFloat(host.style.top)).toBe(top + 80);
+    heading.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(Number.parseFloat(host.style.left)).toBe(left);
+    controller.close();
+  });
+
   it('applies a saved width, persists a drag, and resets on double-click', async () => {
     image();
     stubCanvas();

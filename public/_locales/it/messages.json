@@ -1965,6 +1965,10 @@
     "message": "Drag to move this translation. Double-click to put it back.",
     "description": "Tooltip on a translation drawn over an image."
   },
+  "imageMovePanel": {
+    "message": "Drag to move this panel. Double-click to put it back.",
+    "description": "Tooltip on the image translation panel heading."
+  },
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."
