@@ -7,6 +7,8 @@ import {
   DEFAULT_LOCAL_SERVER_PARALLEL,
   DEFAULT_LOCAL_SERVER_TIMEOUT_MS,
   DEFAULT_LOCAL_SERVER_URL,
+  DEFAULT_INPAINT_SERVER_URL,
+  inpaintServerOrigin,
   normalizeApiKey,
   normalizeModelName,
   normalizeParallel,
@@ -333,6 +335,8 @@ export interface Settings {
   imageInPlace: boolean;
   /** Model that erases recognized text under in-place translations; `off` uses a flat cover. */
   imageInpaint: InpaintChoice;
+  /** Origin of the loopback text-removal server used when `imageInpaint` is `server`. */
+  imageInpaintServerUrl: string;
   /**
    * Where PLaMo requests run. `in-browser` is the packaged wllama engine. `local-server` is
    * an OpenAI-compatible process the user started (mlx_lm.server, LM Studio, …).
@@ -422,6 +426,7 @@ export type SettingsPatch = Partial<
     | 'selectedOcrTier'
     | 'imageInPlace'
     | 'imageInpaint'
+    | 'imageInpaintServerUrl'
     | 'engineSource'
     | 'localServerUrl'
     | 'localServerModel'
@@ -472,6 +477,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   selectedOcrTier: DEFAULT_OCR_TIER,
   imageInPlace: false,
   imageInpaint: 'off',
+  imageInpaintServerUrl: DEFAULT_INPAINT_SERVER_URL,
   engineSource: 'in-browser',
   localServerUrl: DEFAULT_LOCAL_SERVER_URL,
   localServerModel: '',
@@ -547,6 +553,10 @@ export function normalizeSettings(value: unknown, uiLanguage: string): Settings 
     selectedOcrTier: isOcrTier(value.selectedOcrTier) ? value.selectedOcrTier : DEFAULT_OCR_TIER,
     imageInPlace: value.imageInPlace === true,
     imageInpaint: isInpaintChoice(value.imageInpaint) ? value.imageInpaint : 'off',
+    imageInpaintServerUrl:
+      (typeof value.imageInpaintServerUrl === 'string'
+        ? inpaintServerOrigin(value.imageInpaintServerUrl)
+        : null) ?? DEFAULT_INPAINT_SERVER_URL,
     engineSource: isEngineSource(value.engineSource) ? value.engineSource : 'in-browser',
     localServerUrl: normalizeServerUrl(
       typeof value.localServerUrl === 'string' ? value.localServerUrl : DEFAULT_LOCAL_SERVER_URL,

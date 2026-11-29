@@ -1,6 +1,8 @@
 export const DEFAULT_LOCAL_SERVER_URL = 'http://127.0.0.1:8080/v1';
 export const DEFAULT_LOCAL_SERVER_TIMEOUT_MS = 120_000;
 export const DEFAULT_LOCAL_SERVER_PARALLEL = 8;
+/** Where `tools/inpaint-server` listens by default. */
+export const DEFAULT_INPAINT_SERVER_URL = 'http://127.0.0.1:8765';
 
 export const LOCAL_SERVER_PRESETS = {
   mlx: {
@@ -126,6 +128,31 @@ function hostMatchPattern(protocol: string, hostname: string): string {
 export function primaryOriginPattern(url: string): string | null {
   const parsed = parseServerUrl(url);
   if (!parsed) return null;
+  return hostMatchPattern(parsed.protocol, parsed.hostname);
+}
+
+/**
+ * Origin of a text-removal server, or null. Loopback only: it receives whole images, and
+ * unlike the translation server there is no reason to run it on another machine.
+ */
+export function inpaintServerOrigin(value: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.username !== '' || parsed.password !== '') return null;
+  if (!isLoopbackHostname(parsed.hostname)) return null;
+  return parsed.origin;
+}
+
+/** Host permission pattern for a text-removal server origin. */
+export function inpaintServerPattern(origin: string): string | null {
+  const checked = inpaintServerOrigin(origin);
+  if (!checked) return null;
+  const parsed = new URL(checked);
   return hostMatchPattern(parsed.protocol, parsed.hostname);
 }
 

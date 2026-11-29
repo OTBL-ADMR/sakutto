@@ -1937,6 +1937,30 @@
     "message": "LaMa (더 자연스러움)",
     "description": "Text-removal model choice: LaMa."
   },
+  "imageInpaintServer": {
+    "message": "로컬 서버 (GPU)",
+    "description": "Text-removal choice that sends the image to a helper server on this computer."
+  },
+  "imageInpaintServerUrlLabel": {
+    "message": "원문 지우기 서버 주소",
+    "description": "Label of the text-removal server URL field."
+  },
+  "imageInpaintServerHint": {
+    "message": "Sakutto 저장소의 tools/inpaint-server를 실행하세요. Windows에서는 DirectML, Mac에서는 Core ML을 씁니다. 이미지는 이 컴퓨터 밖으로 나가지 않습니다.",
+    "description": "Help under the text-removal server address."
+  },
+  "imageInpaintServerGrant": {
+    "message": "접근 허용",
+    "description": "Button that asks for permission to reach the text-removal server."
+  },
+  "imageInpaintServerInvalid": {
+    "message": "이 컴퓨터의 주소를 입력하세요. 예: http://127.0.0.1:8765",
+    "description": "Error for a text-removal server address that is not on this computer."
+  },
+  "imageInpaintServerFailed": {
+    "message": "원문 지우기 서버가 응답하지 않아 배경색으로 덮었습니다. 서버가 실행 중인지, 설정에서 접근을 허용했는지 확인하세요.",
+    "description": "Image panel note when the local text-removal server failed."
+  },
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."

@@ -20,7 +20,8 @@ import {
 } from '@/engine/offscreen/protocol';
 import type { OcrResult } from '@/engine/ocr/types';
 import type { AssetStatus } from '@/engine/model/asset';
-import { isOcrAssetStatus, isOcrResult } from './ocr';
+import { isEraseQuads, isOcrAssetStatus, isOcrResult } from './ocr';
+import type { OcrQuad } from '@/engine/ocr/types';
 import { isSiteHost, type SiteAuto } from '@/dom/sites';
 import type { QualitySample } from './quality';
 import { isQualitySample } from './quality';
@@ -218,6 +219,11 @@ export interface OcrRecognizeRequest {
   inpaint?: InpaintModelId;
   /** Only find text regions, without recognizing them. */
   detectOnly?: boolean;
+  /**
+   * Skip OCR and only remove the text in these areas with `inpaint` (the page already drew
+   * the translation over a flat cover and swaps in the cleaned image when it arrives).
+   */
+  erase?: OcrQuad[];
 }
 
 export interface OcrProgressMessage {
@@ -440,6 +446,7 @@ export function isOcrRecognizeRequest(value: unknown): value is OcrRecognizeRequ
     isOcrRecognizeTier(value.tier) &&
     (value.inpaint === undefined || isInpaintModelId(value.inpaint)) &&
     (value.detectOnly === undefined || typeof value.detectOnly === 'boolean') &&
+    (value.erase === undefined || (isEraseQuads(value.erase) && value.inpaint !== undefined)) &&
     typeof value.requestId === 'string' &&
     value.requestId.length > 0 &&
     isRecord(value.image) &&
@@ -751,6 +758,7 @@ export async function requestOcrRecognizeDetailed(
   signal?: AbortSignal,
   inpaint?: InpaintModelId,
   detectOnly = false,
+  erase?: OcrQuad[],
 ): Promise<OcrRecognizeOutcome> {
   const requestId = createOcrRequestId();
   const cancel = (): void => {
@@ -780,6 +788,7 @@ export async function requestOcrRecognizeDetailed(
         image,
         ...(inpaint ? { inpaint } : {}),
         ...(detectOnly ? { detectOnly: true } : {}),
+        ...(erase ? { erase } : {}),
       } satisfies OcrRecognizeRequest),
       timeout,
     ]);

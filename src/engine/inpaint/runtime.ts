@@ -43,7 +43,7 @@ export async function inpaintImage(
   image: RgbaImage,
   quads: readonly OcrQuad[],
   signal: AbortSignal,
-  options?: InpaintPlanOptions,
+  options?: InpaintPlanOptions & { onTile?: (milliseconds: number) => void },
 ): Promise<RgbaImage | null> {
   const plan = planInpaint(image.width, image.height, quads, options);
   if (!plan) return null;
@@ -55,6 +55,7 @@ export async function inpaintImage(
   };
   for (const tile of plan.tiles) {
     if (signal.aborted) throw abortError();
+    const started = performance.now();
     if (model === 'lama') {
       const rgb = sampleWindowRgb(out, tile, size);
       const hole = sampleWindowMask(plan.mask, image.width, tile, size);
@@ -68,6 +69,7 @@ export async function inpaintImage(
       if (signal.aborted) throw abortError();
       compositePlanarWindow(out, plan.mask, tile, result);
     }
+    options?.onTile?.(performance.now() - started);
     // Keep the host port responsive between tiles, as OCR recognition does.
     await yieldTask();
   }
@@ -77,6 +79,8 @@ export async function inpaintImage(
 export class InpaintRuntime implements InpaintRuntimeLike {
   private constructor(
     readonly model: InpaintModelId,
+    /** The ORT backend the session runs on: WebGPU, or single-thread WASM on the CPU. */
+    readonly provider: 'webgpu' | 'wasm',
     private readonly session: OrtSession,
     private readonly forward: InpaintForward,
   ) {}
@@ -121,7 +125,10 @@ export class InpaintRuntime implements InpaintRuntimeLike {
           }
           return data;
         };
-        return new InpaintRuntime(model, session, forward);
+        (globalThis as { console: Console }).console.info(
+          `[Sakutto] text removal: ${model} on ${provider}`,
+        );
+        return new InpaintRuntime(model, provider, session, forward);
       } catch (error) {
         lastError = error;
       }
@@ -129,12 +136,25 @@ export class InpaintRuntime implements InpaintRuntimeLike {
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
-  inpaint(
+  async inpaint(
     image: RgbaImage,
     quads: readonly OcrQuad[],
     signal: AbortSignal,
   ): Promise<RgbaImage | null> {
-    return inpaintImage(this.model, this.forward, image, quads, signal);
+    const tiles: number[] = [];
+    const started = performance.now();
+    const result = await inpaintImage(this.model, this.forward, image, quads, signal, {
+      onTile: (milliseconds) => tiles.push(milliseconds),
+    });
+    const total = performance.now() - started;
+    const slowest = tiles.length > 0 ? Math.max(...tiles) : 0;
+    // Where the time goes, for anyone comparing backends or machines in the console.
+    (globalThis as { console: Console }).console.info(
+      `[Sakutto] text removal: ${this.model}/${this.provider}, ${String(image.width)}x${String(image.height)}, ` +
+        `${String(quads.length)} areas, ${String(tiles.length)} windows, ` +
+        `${total.toFixed(0)} ms (slowest window ${slowest.toFixed(0)} ms)`,
+    );
+    return result;
   }
 
   async release(): Promise<void> {

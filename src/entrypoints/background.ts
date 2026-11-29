@@ -45,7 +45,16 @@ import {
   type PdfOpenResult,
 } from '@/shared/pdf';
 import { tabServesPdf } from '@/background/pdf-detect';
-import { isImageCaptureRequest, isImageVlmRequest, type ImageVlmResponse } from '@/shared/image';
+import {
+  isImageCaptureRequest,
+  isImageInpaintRequest,
+  isImageVlmRequest,
+  type ImageInpaintResponse,
+  type ImageVlmResponse,
+} from '@/shared/image';
+
+/** A whole manga page through LaMa on a CPU can take a while; a GPU takes seconds. */
+const INPAINT_SERVER_TIMEOUT_MS = 180_000;
 import { localServerConfigFromSettings } from '@/engine/local-server/client';
 import { sendExtensionModelProgress } from '@/background/extension-progress-sink';
 import { broadcastModelProgress } from '@/background/progress-broadcast';
@@ -445,6 +454,40 @@ export default defineBackground(() => {
       return true;
     }
 
+    if (isImageInpaintRequest(message)) {
+      // The image goes only to the loopback text-removal server the reader chose and granted.
+      void (async (): Promise<ImageInpaintResponse> => {
+        const settings = await ensureSettings();
+        if (settings.imageInpaint !== 'server') return { ok: false, error: 'disabled' };
+        const { inpaintServerPattern } = await import('@/engine/local-server/url');
+        const pattern = inpaintServerPattern(settings.imageInpaintServerUrl);
+        if (!pattern || !(await browser.permissions.contains({ origins: [pattern] }))) {
+          return { ok: false, error: 'permission' };
+        }
+        const { postInpaintOnServer } = await import('@/engine/local-server/client');
+        try {
+          const reply = await postInpaintOnServer(
+            settings.imageInpaintServerUrl,
+            { image: message.image, boxes: message.boxes },
+            INPAINT_SERVER_TIMEOUT_MS,
+            new AbortController().signal,
+          );
+          (globalThis as { console: Console }).console.info(
+            `[Sakutto] text removal on the local server: ${reply.provider ?? '?'}, ` +
+              `${String(Math.round(reply.milliseconds ?? 0))} ms`,
+          );
+          return { ok: true, image: reply.image };
+        } catch (error) {
+          return {
+            ok: false,
+            error: 'failed',
+            detail: error instanceof Error ? error.message : String(error),
+          };
+        }
+      })().then(sendResponse);
+      return true;
+    }
+
     if (isEngineCapabilitiesRequest(message)) {
       void getEngineCapabilities().then(sendResponse, () => sendResponse(null));
       return true;
@@ -692,6 +735,7 @@ export default defineBackground(() => {
               controller.signal,
               message.inpaint,
               message.detectOnly === true,
+              message.erase,
             );
           } catch (error) {
             (globalThis as { console: Console }).console.error('OCR recognition failed:', error);

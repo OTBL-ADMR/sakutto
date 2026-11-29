@@ -1,11 +1,12 @@
 import { browser } from 'wxt/browser';
 import type { AssetStatus } from '@/engine/model/asset';
 import { isOcrTier, type OcrAssetId, type OcrTier } from '@/engine/ocr/catalog';
-import type { InpaintModelId } from '@/engine/inpaint/catalog';
+import { isInpaintModelId, type InpaintModelId } from '@/engine/inpaint/catalog';
+import { dilatedTextBox } from '@/engine/inpaint/plan';
 import { copyTextToClipboard } from '@/shared/clipboard-copy';
 import { decodeOcrImage, encodeOcrImage } from '@/engine/ocr/codec';
-import type { OcrResult, ImageDataLike } from '@/engine/ocr/types';
-import { abortError } from '@/engine/errors';
+import type { OcrQuad, OcrResult, ImageDataLike } from '@/engine/ocr/types';
+import { abortError, isAbortError } from '@/engine/errors';
 import type { TranslationChunk, TranslateOptions, TranslateSegment } from '@/engine/types';
 import {
   MAX_OCR_PIXELS,
@@ -22,8 +23,10 @@ import {
 } from '@/shared/settings';
 import { translateViaBackground } from '@/shared/translation-client';
 import {
+  isImageInpaintResponse,
   isImageVlmResponse,
   type ImageCaptureRect,
+  type ImageInpaintRequest,
   type ImageCaptureRequest,
   type ImageVlmBlock,
   type ImageVlmRequest,
@@ -70,6 +73,8 @@ export interface ImageTranslationLabels {
   /** In-place translation fell back to a flat cover because the eraser model is missing. */
   inpaintMissing?: string;
   inpaintFailed?: string;
+  /** The local text-removal server is not running, not granted, or failed. */
+  inpaintServerFailed?: string;
 }
 
 /** Where the OCR pixels sit inside the image element, as fractions of its box. */
@@ -92,7 +97,13 @@ interface ImageTranslationOptions {
     payload: OcrImagePayload,
     inpaint?: InpaintModelId,
     detectOnly?: boolean,
+    erase?: OcrQuad[],
   ) => Promise<OcrResult | null>;
+  /** Text removal on the reader's local server; resolves to the cleaned pixels. */
+  inpaintOnServer?: (
+    pixels: ImageDataLike,
+    boxes: Array<[number, number, number, number]>,
+  ) => Promise<ImageDataLike | 'permission' | 'failed'>;
   /**
    * Reads and translates the whole image with the local server's vision model. Returns null
    * when it is unavailable, so the OCR + translation path runs instead.
@@ -390,6 +401,13 @@ export class ImageTranslationController {
   private lastAnchor: Pick<Box, 'left' | 'top' | 'right' | 'bottom'> | null = null;
   /** In-place translation layer drawn over the image itself. */
   private overlayHost: HTMLElement | null = null;
+  /** What the overlay canvas shows, to redraw it over the text-removed image. */
+  private overlayDrawing: {
+    context: CanvasRenderingContext2D;
+    pixels: ImageDataLike;
+    blocks: readonly OverlayBlock[];
+    translations: ReadonlyMap<string, string>;
+  } | null = null;
   private placement: PixelPlacement | null = null;
   private overlayShown = true;
 
@@ -408,6 +426,7 @@ export class ImageTranslationController {
     this.parts = null;
     this.overlayHost?.remove();
     this.overlayHost = null;
+    this.overlayDrawing = null;
     this.placement = null;
     this.overlayShown = true;
     this.anchorElement = null;
@@ -444,17 +463,23 @@ export class ImageTranslationController {
       const { pixels, placement } = await this.readPixels(sourceUrl);
       this.throwIfStale(generation, controller.signal);
       const inPlace = settings.imageInPlace === true;
-      const inpaint: InpaintModelId | undefined =
-        inPlace && settings.imageInpaint !== 'off' ? settings.imageInpaint : undefined;
+      // Text removal runs after the translation is drawn, on the areas actually translated.
+      const eraser = inPlace ? settings.imageInpaint : 'off';
       const recognize =
         this.options.recognize ??
-        (async (payload: OcrImagePayload, model?: InpaintModelId, detectOnly?: boolean) => {
+        (async (
+          payload: OcrImagePayload,
+          model?: InpaintModelId,
+          detectOnly?: boolean,
+          erase?: OcrQuad[],
+        ) => {
           const outcome = await requestOcrRecognizeDetailed(
             settings.selectedOcrTier,
             payload,
             controller.signal,
             model,
             detectOnly === true,
+            erase,
           );
           if (outcome.error === 'model-missing') throw new OcrModelMissingError();
           return outcome.result;
@@ -469,14 +494,51 @@ export class ImageTranslationController {
               controller.abort();
               reject(new Error('OCR timed out'));
             },
-            ocrRecognitionTimeoutMs(settings.selectedOcrTier, inpaint) + 2_000,
+            ocrRecognitionTimeoutMs(settings.selectedOcrTier) + 2_000,
           );
         });
         try {
-          return await Promise.race([recognize(payload, inpaint, detectOnly), timeout]);
+          return await Promise.race([recognize(payload, undefined, detectOnly), timeout]);
         } finally {
           if (timer !== undefined) clearTimeout(timer);
         }
+      };
+
+      const erase = async (blocks: readonly OverlayBlock[]): Promise<void> => {
+        if (eraser === 'off') return;
+        const quads = blocks.flatMap((block) => block.lineBoxes.map(rectQuad));
+        if (quads.length === 0) return;
+        let cleaned: ImageDataLike | null = null;
+        let failure: OcrResult['inpaintError'] | 'server' | undefined;
+        if (eraser === 'server') {
+          const boxes = quads
+            .map((quad) => dilatedTextBox(quad, pixels.width, pixels.height))
+            .filter((box) => box !== null)
+            .map((box): [number, number, number, number] => [box.x, box.y, box.width, box.height]);
+          const reply = await (this.options.inpaintOnServer ?? requestServerInpaint)(pixels, boxes);
+          if (typeof reply === 'string') failure = 'server';
+          else cleaned = reply;
+        } else if (isInpaintModelId(eraser)) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<null>((resolve) => {
+            timer = setTimeout(
+              () => resolve(null),
+              ocrRecognitionTimeoutMs(settings.selectedOcrTier, eraser) + 2_000,
+            );
+          });
+          try {
+            const result = await Promise.race([recognize(payload, eraser, false, quads), timeout]);
+            if (result?.cleaned) cleaned = decodeOcrImage(result.cleaned);
+            else failure = result?.inpaintError ?? 'failed';
+          } catch {
+            failure = 'failed';
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+          }
+        }
+        this.throwIfStale(generation, controller.signal);
+        if (cleaned) this.redrawOverlay(cleaned);
+        else this.paintInPlaceNote(failure);
       };
 
       if (settings.imageVlm === true) {
@@ -488,6 +550,7 @@ export class ImageTranslationController {
           detect: () => recognizeTimed(true),
           generation,
           signal: controller.signal,
+          erase,
         });
         if (painted) return;
         // The vision model is off, unreachable or answered nothing usable: read with OCR.
@@ -540,11 +603,13 @@ export class ImageTranslationController {
       this.paintText(text, false, result.text);
       if (blocks && placement) {
         try {
-          this.showOverlay(pixels, result, blocks, translations, placement);
-          this.paintInPlaceNote(result.inpaintError);
+          this.showOverlay(pixels, blocks, translations, placement);
         } catch (error) {
           // The popup already holds the translation; a drawing failure must not hide it.
           (globalThis as { console: Console }).console.warn('In-place drawing failed:', error);
+        }
+        if (this.overlayDrawing) {
+          await erase(blocks.filter((block) => translations.get(block.id)?.trim()));
         }
       }
     } catch (error) {
@@ -1061,6 +1126,7 @@ export class ImageTranslationController {
     detect: () => Promise<OcrResult | null>;
     generation: number;
     signal: AbortSignal;
+    erase: (blocks: readonly OverlayBlock[]) => Promise<void>;
   }): Promise<boolean> {
     const vlm = this.options.vlmTranslate ?? requestVlmTranslate;
     let imageUrl: string;
@@ -1091,16 +1157,14 @@ export class ImageTranslationController {
       try {
         const snapped = snapVlmBlocks(blocks, detection, job.pixels.width, job.pixels.height);
         if (snapped.blocks.length > 0) {
-          this.showOverlay(
-            job.pixels,
-            detection ?? { regions: [], lines: [], text: '' },
-            snapped.blocks,
-            snapped.translations,
-            job.placement,
-          );
-          this.paintInPlaceNote(detection?.inpaintError);
+          this.showOverlay(job.pixels, snapped.blocks, snapped.translations, job.placement);
+        }
+        if (this.overlayDrawing) {
+          // Model-only blocks have rough boxes: they keep the flat cover, never the eraser.
+          await job.erase(snapped.blocks.filter((block) => block.cover !== true));
         }
       } catch (error) {
+        if (isAbortError(error)) throw error;
         (globalThis as { console: Console }).console.warn('In-place drawing failed:', error);
       }
     }
@@ -1156,9 +1220,12 @@ export class ImageTranslationController {
     return { pixels: await capturedPixels(response, geometry), placement };
   }
 
+  /**
+   * Draws the translation over the original right away, with a flat cover under each block.
+   * `redrawOverlay` swaps in the text-removed image once it arrives.
+   */
   private showOverlay(
     pixels: ImageDataLike,
-    result: OcrResult,
     blocks: readonly OverlayBlock[],
     translations: ReadonlyMap<string, string>,
     placement: PixelPlacement,
@@ -1169,21 +1236,13 @@ export class ImageTranslationController {
     canvas.height = pixels.height;
     const context = canvas.getContext('2d');
     if (!context) return;
-    let base: ImageData;
-    let cleaned = false;
-    if (result.cleaned?.width === pixels.width && result.cleaned.height === pixels.height) {
-      const decoded = decodeOcrImage(result.cleaned);
-      base = new ImageData(new Uint8ClampedArray(decoded.data), decoded.width, decoded.height);
-      cleaned = true;
-    } else {
-      base = new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height);
-    }
-    drawOverlay(context, base, pixels, {
-      blocks,
-      translations,
-      cleaned,
-      fontFamily: OVERLAY_FONT_FAMILY,
-    });
+    drawOverlay(
+      context,
+      new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height),
+      pixels,
+      { blocks, translations, cleaned: false, fontFamily: OVERLAY_FONT_FAMILY },
+    );
+    this.overlayDrawing = { context, pixels, blocks, translations };
 
     const host = doc.createElement('div');
     host.dataset.sakuttoImageOverlay = '';
@@ -1211,6 +1270,23 @@ export class ImageTranslationController {
     this.reposition();
   }
 
+  private redrawOverlay(cleaned: ImageDataLike): void {
+    const drawing = this.overlayDrawing;
+    if (!drawing) return;
+    if (cleaned.width !== drawing.pixels.width || cleaned.height !== drawing.pixels.height) return;
+    drawOverlay(
+      drawing.context,
+      new ImageData(new Uint8ClampedArray(cleaned.data), cleaned.width, cleaned.height),
+      drawing.pixels,
+      {
+        blocks: drawing.blocks,
+        translations: drawing.translations,
+        cleaned: true,
+        fontFamily: OVERLAY_FONT_FAMILY,
+      },
+    );
+  }
+
   private toggleOverlay(): void {
     if (!this.overlayHost || !this.parts) return;
     this.overlayShown = !this.overlayShown;
@@ -1221,15 +1297,17 @@ export class ImageTranslationController {
     this.reposition();
   }
 
-  private paintInPlaceNote(reason: OcrResult['inpaintError']): void {
+  private paintInPlaceNote(reason: OcrResult['inpaintError'] | 'server'): void {
     const parts = this.parts;
     if (!parts) return;
     const message =
       reason === 'model-missing'
         ? this.options.labels.inpaintMissing
-        : reason === 'failed' || reason === 'too-many-lines'
-          ? this.options.labels.inpaintFailed
-          : undefined;
+        : reason === 'server'
+          ? (this.options.labels.inpaintServerFailed ?? this.options.labels.inpaintFailed)
+          : reason === 'failed' || reason === 'too-many-lines'
+            ? this.options.labels.inpaintFailed
+            : undefined;
     parts.inPlaceNote.hidden = !message;
     parts.inPlaceNote.textContent = message ?? '';
     this.reposition();
@@ -1267,8 +1345,51 @@ export class ImageTranslationController {
   }
 }
 
-/** JPEG data URL of pixels the content script already read, for the vision model. */
-function pixelsDataUrl(pixels: ImageDataLike): string {
+function rectQuad(rect: Rect): OcrQuad {
+  return [
+    { x: rect.x, y: rect.y },
+    { x: rect.x + rect.width, y: rect.y },
+    { x: rect.x + rect.width, y: rect.y + rect.height },
+    { x: rect.x, y: rect.y + rect.height },
+  ];
+}
+
+async function requestServerInpaint(
+  pixels: ImageDataLike,
+  boxes: Array<[number, number, number, number]>,
+): Promise<ImageDataLike | 'permission' | 'failed'> {
+  if (boxes.length === 0) return 'failed';
+  try {
+    const response: unknown = await browser.runtime.sendMessage({
+      type: 'image:inpaint',
+      image: pixelsDataUrl(pixels, 'image/png'),
+      boxes,
+    } satisfies ImageInpaintRequest);
+    if (!isImageInpaintResponse(response)) return 'failed';
+    if (!response.ok) {
+      if (response.detail) {
+        (globalThis as { console: Console }).console.warn('Text removal server:', response.detail);
+      }
+      return response.error === 'permission' ? 'permission' : 'failed';
+    }
+    // Decode the data URL by hand: no network sink outside the local-server client.
+    const binary = atob(response.image.slice(response.image.indexOf(',') + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    try {
+      return canvasPixels(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap.close();
+    }
+  } catch (error) {
+    (globalThis as { console: Console }).console.warn('Text removal server failed:', error);
+    return 'failed';
+  }
+}
+
+/** Data URL of pixels the content script already read: JPEG for the vision model. */
+function pixelsDataUrl(pixels: ImageDataLike, type = 'image/jpeg'): string {
   const canvas = document.createElement('canvas');
   canvas.width = pixels.width;
   canvas.height = pixels.height;
@@ -1279,7 +1400,7 @@ function pixelsDataUrl(pixels: ImageDataLike): string {
     0,
     0,
   );
-  return canvas.toDataURL('image/jpeg', 0.92);
+  return type === 'image/jpeg' ? canvas.toDataURL(type, 0.92) : canvas.toDataURL(type);
 }
 
 async function requestVlmTranslate(

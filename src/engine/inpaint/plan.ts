@@ -131,6 +131,44 @@ export function gridTiles(
   return tiles;
 }
 
+function gapBetween(a: PixelBox, b: PixelBox): number {
+  const dx = Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.width, b.x + b.width));
+  const dy = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.height, b.y + b.height));
+  return Math.max(dx, dy);
+}
+
+/**
+ * Joins lines of one paragraph or speech bubble into one box. Windows then follow the block
+ * rather than each line: a two-column bubble needs one or two model runs instead of one or
+ * two per column, and each run sees the whole hole with its surroundings.
+ */
+export function blockBoxes(boxes: readonly PixelBox[]): PixelBox[] {
+  const blocks = boxes.map((box) => ({ ...box, thickness: Math.min(box.width, box.height) }));
+  for (let merged = true; merged;) {
+    merged = false;
+    outer: for (let i = 0; i < blocks.length; i++) {
+      for (let j = i + 1; j < blocks.length; j++) {
+        const a = blocks[i]!;
+        const b = blocks[j]!;
+        if (gapBetween(a, b) > Math.min(a.thickness, b.thickness) * 0.75) continue;
+        const left = Math.min(a.x, b.x);
+        const top = Math.min(a.y, b.y);
+        blocks[i] = {
+          x: left,
+          y: top,
+          width: Math.max(a.x + a.width, b.x + b.width) - left,
+          height: Math.max(a.y + a.height, b.y + b.height) - top,
+          thickness: Math.min(a.thickness, b.thickness),
+        };
+        blocks.splice(j, 1);
+        merged = true;
+        break outer;
+      }
+    }
+  }
+  return blocks.map(({ x, y, width, height }) => ({ x, y, width, height }));
+}
+
 /**
  * Mask every recognized line and lay out model windows over them. Each line first gets its
  * own windows, sized from the glyph height. An image with more lines than the tile budget
@@ -159,9 +197,10 @@ export function planInpaint(
     }
   }
 
+  const blocks = blockBoxes(boxes);
   for (const scale of [1, 1.5]) {
     const tiles: PixelBox[] = [];
-    for (const box of boxes) {
+    for (const box of blocks) {
       for (const tile of lineTiles(box, width, height, scale, minTile, maxTile)) {
         // A window already inside a kept one adds nothing; its hole is regenerated there.
         if (tiles.some((kept) => contains(kept, tile))) continue;

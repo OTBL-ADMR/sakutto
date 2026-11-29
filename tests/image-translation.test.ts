@@ -458,13 +458,15 @@ describe('ImageTranslationController in place', () => {
     return calls;
   }
 
-  it('translates blocks, asks OCR to erase text, and draws over the image', async () => {
+  it('draws over the image first, then asks for text removal of the translated lines', async () => {
     const element = image();
     vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(
       DOMRect.fromRect({ x: 10, y: 20, width: 200, height: 120 }),
     );
     const drawn = stubDrawingCanvas();
-    const recognize = vi.fn(async () => ({ ...ocr, inpaintError: 'model-missing' as const }));
+    const recognize = vi.fn(async (_payload: unknown, model?: string) =>
+      model ? { ...ocr, regions: [], lines: [], inpaintError: 'model-missing' as const } : ocr,
+    );
     const translate = vi.fn(async function* () {
       yield { id: 'block-0', textDelta: '안녕', engine: 'plamo' } as const;
     });
@@ -481,7 +483,11 @@ describe('ImageTranslationController in place', () => {
     });
     await controller.start('https://example.test/scan.png');
 
-    expect(recognize).toHaveBeenCalledWith(expect.anything(), 'migan', false);
+    // OCR first without the eraser; then removal of exactly the translated line.
+    expect(recognize).toHaveBeenNthCalledWith(1, expect.anything(), undefined, false);
+    expect(recognize).toHaveBeenNthCalledWith(2, expect.anything(), 'migan', false, [
+      ocr.regions[0]!.quad.map((point) => ({ x: point.x, y: point.y })),
+    ]);
     expect((translate.mock.calls[0] as unknown[] | undefined)?.[0]).toEqual([
       { id: 'block-0', text: 'Hello' },
     ]);
@@ -505,6 +511,68 @@ describe('ImageTranslationController in place', () => {
 
     controller.close();
     expect(document.querySelector('[data-sakutto-image-overlay]')).toBeNull();
+  });
+
+  it('swaps in the image from the local text-removal server', async () => {
+    image();
+    stubDrawingCanvas();
+    const putImageData = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      return {
+        drawImage: vi.fn(),
+        getImageData: () => ({
+          width: this.width,
+          height: this.height,
+          data: new Uint8ClampedArray(this.width * this.height * 4).fill(255),
+        }),
+        putImageData,
+        fillRect: vi.fn(),
+        strokeText: vi.fn(),
+        fillText: vi.fn(),
+        measureText: (text: string) => ({ width: text.length * 6 }),
+      } as unknown as CanvasRenderingContext2D;
+    });
+    const recognize = vi.fn(async () => ocr);
+    const inpaintOnServer = vi.fn<
+      (
+        pixels: { width: number; height: number },
+        boxes: number[][],
+      ) => Promise<{ width: number; height: number; data: Uint8ClampedArray }>
+    >(async (pixels) => ({
+      width: pixels.width,
+      height: pixels.height,
+      data: new Uint8ClampedArray(pixels.width * pixels.height * 4).fill(7),
+    }));
+    const controller = new ImageTranslationController({
+      labels,
+      recognize,
+      inpaintOnServer,
+      translate: vi.fn(async function* () {
+        yield { id: 'block-0', final: '안녕', engine: 'plamo' } as const;
+      }),
+      loadSettings: async () => settings({ imageInPlace: true, imageInpaint: 'server' }),
+    });
+    await controller.start('https://example.test/scan.png');
+    expect(recognize).toHaveBeenCalledOnce();
+    expect(inpaintOnServer).toHaveBeenCalledOnce();
+    const boxes = inpaintOnServer.mock.calls[0]![1];
+    expect(boxes).toHaveLength(1);
+    // Grown a little around the glyphs, like the in-browser eraser's mask.
+    const [x, y, width, height] = boxes[0]!;
+    const line = ocr.regions[0]!.quad;
+    expect(x).toBeLessThanOrEqual(line[0].x);
+    expect(y).toBeLessThanOrEqual(line[0].y);
+    expect(width).toBeGreaterThan(line[2].x - line[0].x);
+    expect(x! + width!).toBeGreaterThan(line[2].x);
+    expect(y! + height!).toBeGreaterThan(line[2].y);
+    // Drawn twice: once over the original, once over the cleaned image.
+    const overlayDraws = putImageData.mock.calls.filter(
+      ([data]) => (data as ImageData).data?.[0] === 7,
+    );
+    expect(overlayDraws).toHaveLength(1);
+    controller.close();
   });
 
   it('keeps the popup-only flow and line segments when in-place is off', async () => {

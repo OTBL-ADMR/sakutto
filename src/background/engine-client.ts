@@ -443,6 +443,7 @@ export class EngineClient {
     signal: AbortSignal,
     inpaint?: InpaintModelId,
     detectOnly = false,
+    erase?: OcrRecognizeRequest['erase'],
   ): Promise<OcrResult> {
     const requestId = createRequestId();
     const cancel = (): void => this.sendRaw({ type: 'ocr-cancel', requestId });
@@ -463,6 +464,7 @@ export class EngineClient {
           image,
           ...(inpaint ? { inpaint } : {}),
           ...(detectOnly ? { detectOnly: true } : {}),
+          ...(erase ? { erase } : {}),
         } satisfies OcrRecognizeRequest,
         ocrRecognitionTimeoutMs(tier, inpaint),
       );

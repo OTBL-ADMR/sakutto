@@ -925,6 +925,7 @@ export class EngineHost {
             controller?.signal,
             request.inpaint,
             request.detectOnly === true,
+            request.erase,
           );
           this.respond(port, request.requestId, result);
           return;

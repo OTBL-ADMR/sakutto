@@ -1,11 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { snapVlmBlocks, vlmBoxToRect } from '@/dom/vlm-snap';
-import { chatBody, completeOnServer, type LocalServerConfig } from '@/engine/local-server/client';
+import {
+  chatBody,
+  completeOnServer,
+  postInpaintOnServer,
+  type LocalServerConfig,
+} from '@/engine/local-server/client';
+import { inpaintServerOrigin, inpaintServerPattern } from '@/engine/local-server/url';
+import { isEraseQuads } from '@/shared/ocr';
+import { isOcrRecognizeRequest } from '@/shared/messages';
+import { isEngineHostRequest } from '@/engine/offscreen/protocol';
 import { parseVlmBlocks, translateImageOnServer, vlmPrompt } from '@/engine/local-server/vlm';
 import { buildChatInstruction, chatLanguageName } from '@/engine/prompt/chat';
 import { buildPrompt } from '@/engine/prompt/format';
 import type { OcrQuad, OcrRegion, OcrResult } from '@/engine/ocr/types';
-import { isImageVlmRequest } from '@/shared/image';
+import { isImageInpaintRequest, isImageInpaintResponse, isImageVlmRequest } from '@/shared/image';
 
 function config(overrides: Partial<LocalServerConfig> = {}): LocalServerConfig {
   return {
@@ -199,5 +208,98 @@ describe('snapVlmBlocks', () => {
     const snapped = snapVlmBlocks(vlm, null, W, H);
     expect(snapped.blocks[0]!.cover).toBe(true);
     expect(snapped.blocks[0]!.box.width).toBeGreaterThan(300);
+  });
+});
+
+describe('text removal on a local server', () => {
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+
+  it('only talks to this computer', async () => {
+    expect(inpaintServerOrigin('http://127.0.0.1:8765/anything')).toBe('http://127.0.0.1:8765');
+    expect(inpaintServerOrigin('http://[::1]:8765')).toBe('http://[::1]:8765');
+    expect(inpaintServerOrigin('http://192.0.2.10:8765')).toBeNull();
+    expect(inpaintServerOrigin('file:///tmp/x')).toBeNull();
+    expect(inpaintServerPattern('http://localhost:8765')).toBe('http://localhost/*');
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      postInpaintOnServer(
+        'http://192.0.2.10:8765',
+        { image: png, boxes: [[0, 0, 4, 4]] },
+        1_000,
+        new AbortController().signal,
+        fetchImpl,
+      ),
+    ).rejects.toMatchObject({ code: 'server-remote-unconfirmed' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('posts the image and boxes and returns the cleaned PNG', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({ image: png, provider: 'DmlExecutionProvider', milliseconds: 812 }),
+        ),
+    );
+    const reply = await postInpaintOnServer(
+      'http://127.0.0.1:8765',
+      { image: png, boxes: [[1, 2, 3, 4]] },
+      1_000,
+      new AbortController().signal,
+      fetchImpl,
+    );
+    expect(reply).toEqual({ image: png, provider: 'DmlExecutionProvider', milliseconds: 812 });
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('http://127.0.0.1:8765/v1/inpaint');
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+      image: png,
+      boxes: [[1, 2, 3, 4]],
+    });
+    await expect(
+      postInpaintOnServer(
+        'http://127.0.0.1:8765',
+        { image: png, boxes: [[1, 2, 3, 4]] },
+        1_000,
+        new AbortController().signal,
+        vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ image: 'nope' }))),
+      ),
+    ).rejects.toMatchObject({ code: 'server-failed' });
+  });
+
+  it('validates the messages that carry the image and the areas', () => {
+    expect(
+      isImageInpaintRequest({ type: 'image:inpaint', image: png, boxes: [[0, 0, 4, 4]] }),
+    ).toBe(true);
+    expect(isImageInpaintRequest({ type: 'image:inpaint', image: png, boxes: [] })).toBe(false);
+    expect(
+      isImageInpaintRequest({ type: 'image:inpaint', image: png, boxes: [[0, 0, Number.NaN, 4]] }),
+    ).toBe(false);
+    expect(
+      isImageInpaintRequest({
+        type: 'image:inpaint',
+        image: 'data:image/jpeg;base64,AA',
+        boxes: [[0, 0, 4, 4]],
+      }),
+    ).toBe(false);
+    expect(isImageInpaintResponse({ ok: true, image: png })).toBe(true);
+    expect(isImageInpaintResponse({ ok: false, error: 'permission' })).toBe(true);
+    expect(isImageInpaintResponse({ ok: false, error: 'other' })).toBe(false);
+
+    const erase = [quad(0, 0, 10, 10)];
+    expect(isEraseQuads(erase)).toBe(true);
+    expect(isEraseQuads([[{ x: 0, y: 0 }]])).toBe(false);
+    const image = { width: 1, height: 1, data: 'AAAAAA==' };
+    const base = { type: 'ocr:recognize', tier: 'standard', requestId: 'r', image };
+    expect(isOcrRecognizeRequest({ ...base, inpaint: 'lama', erase })).toBe(true);
+    // Erasing needs a model to erase with.
+    expect(isOcrRecognizeRequest({ ...base, erase })).toBe(false);
+    expect(
+      isEngineHostRequest({
+        type: 'ocr-recognize',
+        requestId: 'r',
+        tier: 'standard',
+        image,
+        inpaint: 'migan',
+        erase,
+      }),
+    ).toBe(true);
   });
 });

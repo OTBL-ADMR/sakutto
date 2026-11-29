@@ -859,6 +859,7 @@ export function contentMain(): void {
           showTranslation: t('imageInPlaceShowTranslation'),
           inpaintMissing: t('imageInpaintMissing'),
           inpaintFailed: t('imageInpaintFailed'),
+          inpaintServerFailed: t('imageInpaintServerFailed'),
         },
         onWidthChange: (width) => void saveSettings({ imagePopupWidth: width }),
       });

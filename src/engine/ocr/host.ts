@@ -19,7 +19,7 @@ import {
   type InpaintModelId,
 } from '../inpaint/catalog';
 import type { InpaintRuntimeLike } from '../inpaint/runtime';
-import type { OcrResult } from './types';
+import type { OcrQuad, OcrResult } from './types';
 import type { DecodedOcrImage } from './codec';
 
 export interface OcrRuntimeLike {
@@ -126,6 +126,7 @@ export class OcrHost {
     signal?: AbortSignal,
     inpaint?: InpaintModelId,
     detectOnly = false,
+    erase?: readonly OcrQuad[],
   ): Promise<unknown> {
     const controller = this.track(requestId, 'recognize', tier, signal);
     const timeoutMs = this.options.timeoutMs;
@@ -141,6 +142,16 @@ export class OcrHost {
         else controller.abort();
       }, boundMs);
       try {
+        if (erase && inpaint) {
+          // Text removal alone: the page already knows where the text is.
+          return await this.withInpaint(
+            { text: '', lines: [], regions: [] } satisfies OcrResult,
+            image,
+            inpaint,
+            controller.signal,
+            erase,
+          );
+        }
         const runtime = await this.loadRuntime(tier, controller.signal);
         if (controller.signal.aborted) throw abortError();
         const recognition = (async () => {
@@ -387,11 +398,12 @@ export class OcrHost {
     image: DecodedOcrImage,
     model: InpaintModelId,
     signal: AbortSignal,
+    erase?: readonly OcrQuad[],
   ): Promise<unknown> {
     const recognized = result as OcrResult;
-    if (!recognized || !Array.isArray(recognized.regions) || recognized.regions.length === 0) {
-      return result;
-    }
+    if (!recognized || !Array.isArray(recognized.regions)) return result;
+    const quads = erase ?? recognized.regions.map((region) => region.quad);
+    if (quads.length === 0) return result;
     try {
       const assets = await this.assets();
       const status = await assets.status(model);
@@ -399,11 +411,7 @@ export class OcrHost {
         return { ...recognized, inpaintError: 'model-missing' } satisfies OcrResult;
       }
       const runtime = await this.loadInpaint(assets, model, signal);
-      const cleaned = await runtime.inpaint(
-        image,
-        recognized.regions.map((region) => region.quad),
-        signal,
-      );
+      const cleaned = await runtime.inpaint(image, quads, signal);
       if (!cleaned) return { ...recognized, inpaintError: 'too-many-lines' } satisfies OcrResult;
       const { encodeOcrImage } = await import('./codec');
       return { ...recognized, cleaned: encodeOcrImage(cleaned) } satisfies OcrResult;

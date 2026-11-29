@@ -9,6 +9,7 @@ import {
   DEFAULT_LOCAL_SERVER_PARALLEL,
   DEFAULT_LOCAL_SERVER_TIMEOUT_MS,
   DEFAULT_LOCAL_SERVER_URL,
+  inpaintServerOrigin,
   isLoopbackHostname,
   parseServerUrl,
 } from './url';
@@ -229,6 +230,67 @@ export function guardServerUrl(config: LocalServerConfig) {
   const parsed = requireParsed(config);
   guardRemote(config, parsed.hostname);
   return parsed;
+}
+
+export interface InpaintServerReply {
+  /** PNG data URL of the whole image with the text removed. */
+  image: string;
+  /** What the server ran on, for the console (`DmlExecutionProvider`, `CoreML…`, `CPU…`). */
+  provider?: string;
+  milliseconds?: number;
+}
+
+/**
+ * Text removal on a loopback helper (`tools/inpaint-server`), which can use the GPU through
+ * DirectML or Core ML where the browser has only single-thread WASM. Kept in this file so
+ * local servers stay reachable from a single network sink.
+ */
+export async function postInpaintOnServer(
+  serverUrl: string,
+  body: { image: string; boxes: Array<[number, number, number, number]> },
+  timeoutMs: number,
+  signal: AbortSignal,
+  fetchImpl: LocalServerFetch = fetch,
+): Promise<InpaintServerReply> {
+  const origin = inpaintServerOrigin(serverUrl);
+  if (!origin) {
+    throw new EngineError(
+      'server-remote-unconfirmed',
+      'The text-removal server must run on this computer.',
+    );
+  }
+  const deadline = startDeadline(timeoutMs, signal);
+  try {
+    const response = await fetchServer(
+      `${origin}/v1/inpaint`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      deadline,
+      fetchImpl,
+    );
+    const payload = await readJson(response);
+    if (!response.ok) throw serverHttpError(response.status, payload);
+    if (
+      !isRecord(payload) ||
+      typeof payload.image !== 'string' ||
+      !payload.image.startsWith('data:image/png;base64,')
+    ) {
+      throw new EngineError('server-failed', 'The text-removal server sent no image.');
+    }
+    return {
+      image: payload.image,
+      ...(typeof payload.provider === 'string' ? { provider: payload.provider } : {}),
+      ...(typeof payload.milliseconds === 'number' ? { milliseconds: payload.milliseconds } : {}),
+    };
+  } catch (error) {
+    if (isEngineError(error) && error.code !== 'aborted') throw error;
+    throw mapFetchError(error, deadline.timedOut());
+  } finally {
+    deadline.dispose();
+  }
 }
 
 /**

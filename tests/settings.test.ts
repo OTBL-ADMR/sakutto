@@ -56,6 +56,7 @@ function stored(overrides: Partial<Settings> = {}): Settings {
     selectedOcrTier: 'standard',
     imageInPlace: false,
     imageInpaint: 'off',
+    imageInpaintServerUrl: 'http://127.0.0.1:8765',
     engineSource: 'in-browser',
     localServerUrl: 'http://127.0.0.1:8080/v1',
     localServerModel: '',
@@ -126,6 +127,24 @@ describe('settings defaults', () => {
         'en-US',
       ).sharedFolderOfferDismissed,
     ).toBe(true);
+  });
+
+  it('keeps the text-removal server on this computer', () => {
+    const read = (imageInpaintServerUrl: unknown) =>
+      normalizeSettings(
+        {
+          schemaVersion: SETTINGS_SCHEMA_VERSION,
+          targetLanguage: 'en',
+          imageInpaint: 'server',
+          imageInpaintServerUrl,
+        },
+        'en-US',
+      );
+    expect(read('http://localhost:9000/whatever').imageInpaintServerUrl).toBe(
+      'http://localhost:9000',
+    );
+    expect(read('http://192.168.0.5:8765').imageInpaintServerUrl).toBe('http://127.0.0.1:8765');
+    expect(read(42).imageInpaint).toBe('server');
   });
 
   it('defaults shortcuts on, compose target automatic, and instant replace off', () => {

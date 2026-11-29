@@ -1947,6 +1947,30 @@
     "message": "LaMa (more natural)",
     "description": "Text-removal model choice: LaMa."
   },
+  "imageInpaintServer": {
+    "message": "Local server (GPU)",
+    "description": "Text-removal choice that sends the image to a helper server on this computer."
+  },
+  "imageInpaintServerUrlLabel": {
+    "message": "Text-removal server address",
+    "description": "Label of the text-removal server URL field."
+  },
+  "imageInpaintServerHint": {
+    "message": "Run tools/inpaint-server from the Sakutto repository. It uses DirectML on Windows and Core ML on a Mac. The image goes only to this computer.",
+    "description": "Help under the text-removal server address."
+  },
+  "imageInpaintServerGrant": {
+    "message": "Allow access",
+    "description": "Button that asks for permission to reach the text-removal server."
+  },
+  "imageInpaintServerInvalid": {
+    "message": "Use an address on this computer, such as http://127.0.0.1:8765.",
+    "description": "Error for a text-removal server address that is not on this computer."
+  },
+  "imageInpaintServerFailed": {
+    "message": "The text-removal server did not answer, so the text was covered with the background color. Check that it is running and allowed in settings.",
+    "description": "Image panel note when the local text-removal server failed."
+  },
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."

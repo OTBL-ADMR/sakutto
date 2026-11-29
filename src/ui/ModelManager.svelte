@@ -51,6 +51,8 @@
     requestOcrInspect,
   } from '@/shared/messages';
   import { loadSettings, saveSettings } from '@/shared/storage';
+  import { DEFAULT_INPAINT_SERVER_URL, inpaintServerOrigin } from '@/engine/local-server/url';
+  import { requestServerPermission } from '@/engine/local-server/permissions';
   import { formatByteSize } from './format';
   import { modelLabel } from './model-label';
 
@@ -63,6 +65,8 @@
   let selectedOcrTier = $state<OcrTier>(DEFAULT_OCR_TIER);
   let imageInPlace = $state(false);
   let imageInpaint = $state<InpaintChoice>('off');
+  let inpaintServerUrl = $state(DEFAULT_INPAINT_SERVER_URL);
+  let inpaintServerInvalid = $state(false);
   let activeId = $state<ModelId | null>(null);
   let fallback = $state(false);
   let busy = $state<string | null>(null);
@@ -89,7 +93,9 @@
   }
 
   function inpaintChoiceLabel(choice: InpaintChoice): string {
-    return choice === 'off' ? t('imageInpaintOff') : ocrLabel(choice);
+    if (choice === 'off') return t('imageInpaintOff');
+    if (choice === 'server') return t('imageInpaintServer');
+    return ocrLabel(choice);
   }
 
   async function setInPlace(enabled: boolean) {
@@ -99,11 +105,21 @@
 
   async function selectInpaint(choice: InpaintChoice) {
     if (busy !== null) return;
+    // Ask for host access first, while the click still counts as a user gesture.
+    if (choice === 'server') await requestServerPermission(inpaintServerUrl);
     imageInpaint = choice;
     await saveSettings({ imageInpaint: choice }).catch(() => null);
-    if (choice === 'off') return;
+    if (choice === 'off' || choice === 'server') return;
     const state = ocrStatuses[choice]?.state;
     if (state !== 'ready' && state !== 'loaded') await download({ kind: 'ocr', id: choice });
+  }
+
+  async function setInpaintServerUrl(value: string) {
+    const origin = inpaintServerOrigin(value);
+    inpaintServerInvalid = origin === null;
+    if (!origin) return;
+    inpaintServerUrl = origin;
+    await saveSettings({ imageInpaintServerUrl: origin }).catch(() => null);
   }
 
   function apply(status: ModelStatus) {
@@ -193,6 +209,7 @@
       selectedOcrTier = stored.selectedOcrTier;
       imageInPlace = stored.imageInPlace;
       imageInpaint = stored.imageInpaint;
+      inpaintServerUrl = stored.imageInpaintServerUrl;
     }
   }
 
@@ -473,12 +490,37 @@
           onchange={() => selectInpaint(choice)}
         />
         <span>{inpaintChoiceLabel(choice)}</span>
-        {#if choice !== 'off'}
+        {#if choice !== 'off' && choice !== 'server'}
           <span class="muted">{formatByteSize(INPAINT_CATALOG[choice].size)}</span>
         {/if}
       </label>
     {/each}
   </div>
+  {#if imageInpaint === 'server'}
+    <div class="inpaint-server">
+      <label>
+        <span>{t('imageInpaintServerUrlLabel')}</span>
+        <input
+          type="url"
+          value={inpaintServerUrl}
+          disabled={!imageInPlace}
+          aria-invalid={inpaintServerInvalid}
+          onchange={(event) => setInpaintServerUrl((event.currentTarget as HTMLInputElement).value)}
+        />
+      </label>
+      <button
+        type="button"
+        disabled={!imageInPlace}
+        onclick={() => void requestServerPermission(inpaintServerUrl)}
+      >
+        {t('imageInpaintServerGrant')}
+      </button>
+      {#if inpaintServerInvalid}
+        <p class="error" role="alert">{t('imageInpaintServerInvalid')}</p>
+      {/if}
+      <p class="muted">{t('imageInpaintServerHint')}</p>
+    </div>
+  {/if}
   <ul class="models">
     {#each INPAINT_MODEL_IDS as id (id)}
       {@render assetRow(id, INPAINT_CATALOG[id].size, imageInPlace && imageInpaint === id)}
@@ -541,6 +583,24 @@
 {/snippet}
 
 <style>
+  .inpaint-server {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.5rem;
+    margin-block: 0.5rem;
+  }
+
+  .inpaint-server label {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .inpaint-server p {
+    flex-basis: 100%;
+    margin: 0;
+  }
+
   .ocr-models {
     display: grid;
     gap: var(--space-3);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { INPAINT_CATALOG, isInpaintChoice, isInpaintModelId } from '@/engine/inpaint/catalog';
-import { dilatedTextBox, lineTiles, planInpaint } from '@/engine/inpaint/plan';
+import { blockBoxes, dilatedTextBox, lineTiles, planInpaint } from '@/engine/inpaint/plan';
 import { inpaintImage } from '@/engine/inpaint/runtime';
 import {
   compositePlanarWindow,
@@ -40,6 +40,7 @@ describe('inpaint catalog', () => {
     expect(INPAINT_CATALOG.lama.spec.extra).toEqual({ session: { disable_quant_qdq: '1' } });
     expect(isInpaintModelId('off')).toBe(false);
     expect(isInpaintChoice('off')).toBe(true);
+    expect(isInpaintChoice('server')).toBe(true);
     expect(isInpaintChoice('sd')).toBe(false);
   });
 });
@@ -72,19 +73,44 @@ describe('inpaint planning', () => {
   });
 
   it('marks every text pixel and grows windows to stay under the tile budget', () => {
-    const quads = Array.from({ length: 20 }, (_, index) => quad(10, 10 + index * 30, 600, 16));
-    const tight = planInpaint(640, 640, quads, { maxTiles: 1000 });
-    const capped = planInpaint(640, 640, quads, { maxTiles: 12 });
+    // Lines far enough apart to stay separate blocks.
+    const quads = Array.from({ length: 20 }, (_, index) => quad(10, 10 + index * 60, 600, 16));
+    const tight = planInpaint(640, 1280, quads, { maxTiles: 1000 });
+    const capped = planInpaint(640, 1280, quads, { maxTiles: 12 });
     expect(tight && capped).toBeTruthy();
     expect(capped!.tiles.length).toBeLessThanOrEqual(12);
     expect(capped!.tiles.length).toBeLessThan(tight!.tiles.length);
     expect(capped!.mask[(18 * 640 + 300) | 0]).toBe(1);
     expect(capped!.mask[(5 * 640 + 300) | 0]).toBe(0);
     // The coarsest grid is the whole image in one window.
-    expect(planInpaint(640, 640, quads, { maxTiles: 1 })?.tiles).toEqual([
-      { x: 0, y: 0, width: 640, height: 640 },
+    expect(planInpaint(640, 1280, quads, { maxTiles: 1 })?.tiles).toEqual([
+      { x: 0, y: 0, width: 640, height: 1280 },
     ]);
     expect(planInpaint(640, 640, [])).toBeNull();
+  });
+
+  it('lays windows over a whole paragraph instead of line by line', () => {
+    const lines = Array.from({ length: 6 }, (_, index) => quad(40, 40 + index * 24, 400, 16));
+    expect(blockBoxes(lines.map((line) => dilatedTextBox(line, 640, 640)!))).toHaveLength(1);
+    const plan = planInpaint(640, 640, lines, { maxTiles: 1000 })!;
+    expect(plan.tiles.length).toBeLessThanOrEqual(3);
+    // Every masked pixel sits inside some window.
+    for (let index = 0; index < plan.mask.length; index++) {
+      if (!plan.mask[index]) continue;
+      const x = index % 640;
+      const y = (index - x) / 640;
+      expect(
+        plan.tiles.some(
+          (tile) =>
+            x >= tile.x && x < tile.x + tile.width && y >= tile.y && y < tile.y + tile.height,
+        ),
+      ).toBe(true);
+    }
+    // A caption far below stays its own block.
+    const caption = quad(40, 560, 120, 14);
+    expect(
+      blockBoxes([...lines, caption].map((line) => dilatedTextBox(line, 640, 640)!)),
+    ).toHaveLength(2);
   });
 });
 

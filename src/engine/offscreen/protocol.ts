@@ -8,6 +8,8 @@ import {
 } from '../inpaint/catalog';
 import type { AssetStatus } from '../model/asset';
 import { isTranslationChunk } from '../types';
+import type { OcrQuad } from '../ocr/types';
+import { isEraseQuads } from '../../shared/ocr';
 import type {
   Formality,
   GlossaryEntry,
@@ -222,6 +224,8 @@ export interface OcrRecognizeRequest {
   inpaint?: InpaintModelId;
   /** Only find text regions; skip recognition (a vision model reads the text). */
   detectOnly?: boolean;
+  /** Skip OCR; only remove the text in these areas with `inpaint`. */
+  erase?: OcrQuad[];
 }
 
 export interface OcrCancelRequest {
@@ -617,7 +621,8 @@ export function isEngineHostRequest(value: unknown): value is EngineHostRequest 
         isOcrTier(value.tier) &&
         isOcrImagePayload(value.image) &&
         (value.inpaint === undefined || isInpaintModelId(value.inpaint)) &&
-        (value.detectOnly === undefined || typeof value.detectOnly === 'boolean')
+        (value.detectOnly === undefined || typeof value.detectOnly === 'boolean') &&
+        (value.erase === undefined || (isEraseQuads(value.erase) && value.inpaint !== undefined))
       );
     case 'ocr-status':
     case 'ocr-download':

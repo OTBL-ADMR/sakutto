@@ -569,12 +569,13 @@ describe('OcrHost text removal', () => {
     const runtime: OcrRuntimeLike = { recognize: vi.fn(async () => recognized), release: vi.fn() };
     const eraser: InpaintRuntimeLike = { model: 'lama', inpaint: vi.fn(inpaint), release: vi.fn() };
     const createInpaintRuntime = vi.fn(async () => eraser);
+    const createRuntime = vi.fn(async () => runtime);
     const host = new OcrHost({
       createAssetManager: async () => manager,
-      createRuntime: async () => runtime,
+      createRuntime,
       createInpaintRuntime,
     });
-    return { host, eraser, createInpaintRuntime };
+    return { host, eraser, createInpaintRuntime, createRuntime };
   }
 
   it('returns the cleaned image with the recognition when the model is ready', async () => {
@@ -608,6 +609,28 @@ describe('OcrHost text removal', () => {
     const result = await host.recognize('a', 'standard', image, undefined, 'lama');
     expect(result).toMatchObject({ text: 'Hi', inpaintError: 'failed' });
     expect(result).not.toHaveProperty('cleaned');
+  });
+
+  it('erases only the areas the page names, without running OCR', async () => {
+    const cleaned = { width: 1, height: 1, data: new Uint8ClampedArray([9, 9, 9, 255]) };
+    const { host, eraser, createRuntime } = hostWith('ready', async () => cleaned);
+    const erase = [region.quad];
+    const result = (await host.recognize(
+      'a',
+      'standard',
+      image,
+      undefined,
+      'lama',
+      false,
+      erase,
+    )) as {
+      cleaned?: { data: string };
+      regions: unknown[];
+    };
+    expect(result.cleaned?.data).toBe(btoa(String.fromCharCode(9, 9, 9, 255)));
+    expect(result.regions).toEqual([]);
+    expect(eraser.inpaint).toHaveBeenCalledWith(image, erase, expect.any(AbortSignal));
+    expect(createRuntime).not.toHaveBeenCalled();
   });
 
   it('skips text removal when the request does not ask for it', async () => {

@@ -16,7 +16,8 @@ import { assetBundleSize, type AssetBundle, type AssetFile } from '../model/asse
  * Digests are Hugging Face LFS sha256 values at the pinned commits.
  */
 export type InpaintModelId = 'migan' | 'lama';
-export type InpaintChoice = 'off' | InpaintModelId;
+/** `server`: the reader's loopback text-removal helper (`tools/inpaint-server`). */
+export type InpaintChoice = 'off' | InpaintModelId | 'server';
 
 export interface InpaintModelSpec {
   id: InpaintModelId;
@@ -89,14 +90,14 @@ export const INPAINT_CATALOG: Readonly<Record<InpaintModelId, InpaintBundle>> = 
 });
 
 export const INPAINT_MODEL_IDS: readonly InpaintModelId[] = ['migan', 'lama'];
-export const INPAINT_CHOICES: readonly InpaintChoice[] = ['off', 'migan', 'lama'];
+export const INPAINT_CHOICES: readonly InpaintChoice[] = ['off', 'migan', 'lama', 'server'];
 
 export function isInpaintModelId(value: unknown): value is InpaintModelId {
   return value === 'migan' || value === 'lama';
 }
 
 export function isInpaintChoice(value: unknown): value is InpaintChoice {
-  return value === 'off' || isInpaintModelId(value);
+  return value === 'off' || value === 'server' || isInpaintModelId(value);
 }
 
 /**

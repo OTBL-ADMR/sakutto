@@ -2,7 +2,7 @@ import type { AssetStatus } from '@/engine/model/asset';
 import type { ModelState, ModelStatus } from '@/shared/engine-status';
 import { isOcrAssetId, isOcrTier, type OcrAssetId, type OcrTier } from '@/engine/ocr/catalog';
 import { isInpaintModelId, type InpaintModelId } from '@/engine/inpaint/catalog';
-import type { OcrResult } from '@/engine/ocr/types';
+import type { OcrQuad, OcrResult } from '@/engine/ocr/types';
 import { isRecord } from './object';
 
 const OCR_STATES: ReadonlySet<string> = new Set<ModelState>([
@@ -40,6 +40,31 @@ export function isOcrAssetStatus(value: unknown): value is AssetStatus<OcrAssetI
     typeof value.progress === 'number' &&
     Number.isFinite(value.progress) &&
     (value.error === undefined || typeof value.error === 'string')
+  );
+}
+
+/** Most text areas one text-removal request may name. */
+export const MAX_ERASE_QUADS = 1024;
+
+/** Quads of text to remove, as the content script sends them for text removal alone. */
+export function isEraseQuads(value: unknown): value is OcrQuad[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_ERASE_QUADS &&
+    value.every(
+      (quad) =>
+        Array.isArray(quad) &&
+        quad.length === 4 &&
+        quad.every(
+          (point) =>
+            isRecord(point) &&
+            typeof point.x === 'number' &&
+            Number.isFinite(point.x) &&
+            typeof point.y === 'number' &&
+            Number.isFinite(point.y),
+        ),
+    )
   );
 }
 
