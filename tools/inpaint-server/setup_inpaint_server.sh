@@ -58,6 +58,9 @@ mkdir -p models
 fetch lama_fp32.onnx \
   https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx \
   1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6
+fetch lama_int4_int8_r4.onnx \
+  https://huggingface.co/othytenk/lama-int4-int8/resolve/b52ebb642126086fe3da1524a3b1d7629ae4c6a9/lama_int4_int8_r4.onnx \
+  4e3b78a253eb4abf21896811c928ffa91214b916e5d6ced24cecdd7999b4aaa1
 fetch migan_pipeline_v2.onnx \
   https://huggingface.co/andraniksargsyan/migan/resolve/406830d0fa60666da0071c342ad2fbc8f30c5c64/migan_pipeline_v2.onnx \
   6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b

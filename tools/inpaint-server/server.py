@@ -36,7 +36,17 @@ import numpy as np
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-MODEL_FILES = {"lama": "lama_fp32.onnx", "migan": "migan_pipeline_v2.onnx"}
+# Files to try per model, in order, each with its onnxruntime session config entries.
+# LaMa's fp32 export uses tensors above rank 4 in its Fourier units, which DirectML rejects
+# at run time; the rank-4 int4/int8 export (the one the extension runs in the browser) is
+# the GPU fallback before the CPU.
+MODEL_FILES: dict[str, list[tuple[str, dict[str, str]]]] = {
+    "lama": [
+        ("lama_fp32.onnx", {}),
+        ("lama_int4_int8_r4.onnx", {"session.disable_quant_qdq": "1"}),
+    ],
+    "migan": [("migan_pipeline_v2.onnx", {})],
+}
 PROVIDER_ORDER = [
     "DmlExecutionProvider",
     "CoreMLExecutionProvider",
@@ -226,12 +236,14 @@ def describe(error: BaseException) -> str:
         return type(error).__name__
 
 
-def open_session(path: Path, wanted: str | None, model: str):
-    """First backend that loads the model and also runs it: a GPU backend can accept a
-    model and still reject one of its operators at run time (DirectML on LaMa's FFC
-    MatMul), so each candidate does a warm-up inpaint before it is used."""
+def open_session(files: list[tuple[Path, dict[str, str]]], wanted: str | None, model: str):
+    """First backend and file that load the model and also run it: a GPU backend can
+    accept a model and still reject one of its operators at run time (DirectML on the fp32
+    LaMa's rank-5 MatMul), so each candidate does a warm-up inpaint before it is used."""
     import onnxruntime as ort
 
+    # The native log would repeat each failure in the console; we report it ourselves.
+    ort.set_default_logger_severity(4)
     available = ort.get_available_providers()
     if wanted:
         order = [PROVIDER_ALIASES.get(wanted.lower(), wanted), "CPUExecutionProvider"]
@@ -239,37 +251,38 @@ def open_session(path: Path, wanted: str | None, model: str):
         order = PROVIDER_ORDER
     failures: list[str] = []
     for provider in [p for p in order if p in available]:
+        gpu = provider != "CPUExecutionProvider"
         levels = [ort.GraphOptimizationLevel.ORT_ENABLE_ALL]
-        if provider != "CPUExecutionProvider":
-            # Graph fusions sometimes produce node shapes a GPU backend rejects; unfused
-            # graphs run slower on the GPU but still far faster than the CPU.
+        if gpu:
+            # Graph fusions sometimes produce node shapes a GPU backend rejects.
             levels.append(ort.GraphOptimizationLevel.ORT_DISABLE_ALL)
-        for level in levels:
-            options = ort.SessionOptions()
-            options.graph_optimization_level = level
-            options.log_severity_level = 3
-            if provider == "DmlExecutionProvider":
-                # DirectML needs these off.
-                options.enable_mem_pattern = False
-                options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-            providers = (
-                [provider]
-                if provider == "CPUExecutionProvider"
-                else [provider, "CPUExecutionProvider"]
-            )
-            label = f"{provider} ({'optimized' if level == ort.GraphOptimizationLevel.ORT_ENABLE_ALL else 'unoptimized'})"
-            try:
-                session = ort.InferenceSession(str(path), sess_options=options, providers=providers)
-                forward = session_forward(session)
-                started = time.perf_counter()
-                warm = np.full((256, 256, 3), 200, dtype=np.uint8)
-                inpaint(model, forward, warm, [Box(100, 120, 60, 16)])
-                warm_ms = (time.perf_counter() - started) * 1000
-                return session, forward, session.get_providers()[0], label, warm_ms
-            except Exception as error:  # noqa: BLE001 - try the next backend
-                message = describe(error)
-                print(f"[inpaint] {label} cannot run {model}: {message[:300]}", file=sys.stderr, flush=True)
-                failures.append(f"{label}: {message[:200]}")
+        # On the CPU the first (most faithful) file is enough.
+        for path, config in files if gpu else files[:1]:
+            for level in levels:
+                options = ort.SessionOptions()
+                options.graph_optimization_level = level
+                options.log_severity_level = 4
+                for key, value in config.items():
+                    options.add_session_config_entry(key, value)
+                if provider == "DmlExecutionProvider":
+                    # DirectML needs these off.
+                    options.enable_mem_pattern = False
+                    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+                providers = [provider, "CPUExecutionProvider"] if gpu else [provider]
+                optimized = level == ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                label = f"{provider} {path.name} ({'optimized' if optimized else 'unoptimized'})"
+                try:
+                    session = ort.InferenceSession(str(path), sess_options=options, providers=providers)
+                    forward = session_forward(session)
+                    started = time.perf_counter()
+                    warm = np.full((256, 256, 3), 200, dtype=np.uint8)
+                    inpaint(model, forward, warm, [Box(100, 120, 60, 16)])
+                    warm_ms = (time.perf_counter() - started) * 1000
+                    return session, forward, session.get_providers()[0], label, warm_ms
+                except Exception as error:  # noqa: BLE001 - try the next candidate
+                    message = describe(error)
+                    print(f"[inpaint] {label}: cannot run ({message[:160]})", file=sys.stderr, flush=True)
+                    failures.append(f"{label}: {message[:200]}")
     raise RuntimeError("No usable onnxruntime backend:\n  " + "\n  ".join(failures))
 
 
@@ -442,11 +455,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    path = args.models_dir / MODEL_FILES[args.model]
-    if not path.is_file():
-        print(f"Missing {path}. Run the setup script first.", file=sys.stderr)
+    files = [
+        (args.models_dir / name, config)
+        for name, config in MODEL_FILES[args.model]
+        if (args.models_dir / name).is_file()
+    ]
+    if not files:
+        print(f"Missing models in {args.models_dir}. Run the setup script first.", file=sys.stderr)
         return 1
-    _session, forward, provider, label, warm_ms = open_session(path, args.provider, args.model)
+    _session, forward, provider, label, warm_ms = open_session(files, args.provider, args.model)
     service = Service(args.model, forward, provider)
     print(f"[inpaint] {args.model} on {label}, warm-up {warm_ms:.0f} ms", flush=True)
 
