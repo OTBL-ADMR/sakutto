@@ -185,7 +185,7 @@ export function alignVlmBoxes(
       for (let v = from; v <= to + 1e-9; v += step) values.push(Math.round(v * 1e4) / 1e4);
       return values;
     };
-    sweep(range(0.7, 1.4, 0.04), range(-0.25, 0.25, 0.02));
+    sweep(range(0.8, 1.26, 0.02), range(-0.2, 0.2, 0.01));
     const coarse = best;
     sweep(
       range(coarse.scale - 0.04, coarse.scale + 0.04, 0.01),
@@ -210,54 +210,62 @@ export function snapVlmBlocks(
 ): SnappedBlocks {
   const detected = detection ? groupBlocks(detection, { requireText: false }) : [];
   const raw = vlm.map((block) => (block.box ? vlmBoxToRect(block.box, width, height) : null));
-  const fit = alignVlmBoxes(
-    raw,
-    detected.map((block) => block.box),
-    width,
-    height,
-  );
-  const boxes = raw.map((box) =>
-    box ? clampRect(mapRect(box, fit.x, fit.y), width, height) : null,
-  );
-  // Model boxes come out short, mostly along a vertical column: reach further down there.
-  const reach = boxes.map((box) =>
-    box
-      ? clampRect(
-          {
-            x: box.x - box.width * 0.15,
-            y: box.y - box.height * 0.1,
-            width: box.width * 1.3,
-            height: box.height * (box.height > box.width ? 1.55 : 1.25),
-          },
-          width,
-          height,
-        )
-      : null,
-  );
-
-  const owner = new Map<number, number>();
-  detected.forEach((block, index) => {
-    const near = pad(
-      block.box,
-      Math.min(block.box.width, block.box.height) * 0.5,
-      Math.min(block.box.width, block.box.height) * 0.5,
+  const identity = { x: { scale: 1, offset: 0 }, y: { scale: 1, offset: 0 } };
+  const claim = (fit: { x: AxisMap; y: AxisMap }) => {
+    const boxes = raw.map((box) =>
+      box ? clampRect(mapRect(box, fit.x, fit.y), width, height) : null,
+    );
+    // Model boxes come out short, mostly along a vertical column: reach further down there.
+    const reach = boxes.map((box) =>
+      box
+        ? clampRect(
+            {
+              x: box.x - box.width * 0.15,
+              y: box.y - box.height * 0.1,
+              width: box.width * 1.3,
+              height: box.height * (box.height > box.width ? 1.55 : 1.25),
+            },
+            width,
+            height,
+          )
+        : null,
+    );
+    const owner = new Map<number, number>();
+    detected.forEach((block, index) => {
+      const near = pad(
+        block.box,
+        Math.min(block.box.width, block.box.height) * 0.5,
+        Math.min(block.box.width, block.box.height) * 0.5,
+        width,
+        height,
+      );
+      const area = Math.max(1, near.width * near.height);
+      let best = -1;
+      let bestScore = 0;
+      reach.forEach((candidate, vlmIndex) => {
+        if (!candidate) return;
+        const score = intersection(candidate, near) / area;
+        // A block barely grazed by the reach (a signature under a bubble) is not this one's.
+        if (score >= 0.3 && score > bestScore) {
+          best = vlmIndex;
+          bestScore = score;
+        }
+      });
+      if (best >= 0) owner.set(index, best);
+    });
+    return { fit, boxes, owner, supported: new Set(owner.values()).size };
+  };
+  const plain = claim(identity);
+  const corrected = claim(
+    alignVlmBoxes(
+      raw,
+      detected.map((block) => block.box),
       width,
       height,
-    );
-    const area = Math.max(1, near.width * near.height);
-    let best = -1;
-    let bestScore = 0;
-    reach.forEach((candidate, vlmIndex) => {
-      if (!candidate) return;
-      const score = intersection(candidate, near) / area;
-      // A block barely grazed by the reach (a signature under a bubble) is not this one's.
-      if (score >= 0.3 && score > bestScore) {
-        best = vlmIndex;
-        bestScore = score;
-      }
-    });
-    if (best >= 0) owner.set(index, best);
-  });
+    ),
+  );
+  // The correction must give more model blocks detector support, or it is not used.
+  const { fit, boxes, owner } = corrected.supported > plain.supported ? corrected : plain;
 
   const blocks: OverlayBlock[] = [];
   const translations = new Map<string, string>();

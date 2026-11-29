@@ -1242,6 +1242,20 @@ export class ImageTranslationController {
             `x*${snapped.fit.x.scale.toFixed(2)}` +
             `${snapped.fit.x.offset >= 0 ? '+' : ''}${snapped.fit.x.offset.toFixed(0)}`,
         );
+        (globalThis as { console: Console }).console.info(
+          '[Sakutto] vision model boxes [y0,x0,y1,x1]/1000:',
+          JSON.stringify({
+            width: job.pixels.width,
+            height: job.pixels.height,
+            boxes: blocks.map((block) => block.box),
+            detected: detection?.regions.map((region) => [
+              Math.round(Math.min(...region.quad.map((point) => point.x))),
+              Math.round(Math.min(...region.quad.map((point) => point.y))),
+              Math.round(Math.max(...region.quad.map((point) => point.x))),
+              Math.round(Math.max(...region.quad.map((point) => point.y))),
+            ]),
+          }),
+        );
         if (snapped.blocks.length > 0) {
           this.showOverlay(job.pixels, snapped.blocks, snapped.translations, job.placement);
         }
