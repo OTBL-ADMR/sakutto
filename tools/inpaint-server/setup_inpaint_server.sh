@@ -1,17 +1,46 @@
 #!/usr/bin/env bash
-# Sets up the Sakutto text-removal helper on macOS (Core ML on Apple silicon) or Linux:
-# a Python venv with onnxruntime and the LaMa / MI-GAN models, sha256-checked.
+# Sets up the Sakutto text-removal helper on Linux or macOS: a Python venv with onnxruntime
+# and the LaMa / MI-GAN models, sha256-checked.
 #
-#   bash setup_inpaint_server.sh
+#   bash setup_inpaint_server.sh            # CPU on Linux, Core ML on Apple silicon
+#   bash setup_inpaint_server.sh --cuda     # NVIDIA on Linux (onnxruntime-gpu)
+#   bash setup_inpaint_server.sh --rocm     # AMD Radeon on Linux (MIGraphX/ROCm), see below
+#
+# AMD: install ROCm and MIGraphX first, then give the pip arguments for AMD's onnxruntime
+# build of your ROCm version (they change with each release; see
+# https://rocm.docs.amd.com -> "Install ONNX Runtime for Radeon GPUs"), for example:
+#   ORT_ROCM_PIP="onnxruntime-rocm -f https://repo.radeon.com/rocm/manylinux/rocm-rel-6.4/" \
+#     bash setup_inpaint_server.sh --rocm
+# Without a GPU backend the server still uses every CPU core, which is several times faster
+# than the browser's single-thread WASM.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+backend=default
+case "${1:-}" in
+  --cuda) backend=cuda ;;
+  --rocm) backend=rocm ;;
+  "") ;;
+  *) echo "usage: $0 [--cuda|--rocm]" >&2; exit 2 ;;
+esac
+if [ "$backend" = rocm ] && [ -z "${ORT_ROCM_PIP:-}" ]; then
+  echo "Set ORT_ROCM_PIP to AMD's pip arguments for your ROCm version (see the top of this file)." >&2
+  exit 2
+fi
 
 python3 -c 'import sys; assert sys.version_info >= (3, 10), "Python 3.10+ required"'
 [ -x .venv/bin/python ] || python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip >/dev/null
-# The macOS onnxruntime wheel includes the Core ML backend. For NVIDIA on Linux, install
-# onnxruntime-gpu instead.
-.venv/bin/python -m pip install --upgrade onnxruntime numpy pillow
+# Only one onnxruntime package may be installed at a time.
+.venv/bin/python -m pip uninstall -y onnxruntime onnxruntime-gpu onnxruntime-rocm >/dev/null 2>&1 || true
+.venv/bin/python -m pip install --upgrade numpy pillow
+case "$backend" in
+  # The macOS wheel includes the Core ML backend.
+  default) .venv/bin/python -m pip install --upgrade onnxruntime ;;
+  cuda) .venv/bin/python -m pip install --upgrade onnxruntime-gpu ;;
+  # shellcheck disable=SC2086 # AMD's arguments are meant to split.
+  rocm) .venv/bin/python -m pip install $ORT_ROCM_PIP ;;
+esac
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
@@ -37,3 +66,4 @@ fetch migan_pipeline_v2.onnx \
 echo
 echo "Start the server:"
 echo "  $(pwd)/.venv/bin/python $(pwd)/server.py --model lama"
+echo "Optional: run it at login with the systemd user unit in sakutto-inpaint.service."

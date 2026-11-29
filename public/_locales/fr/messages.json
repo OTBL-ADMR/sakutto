@@ -1961,6 +1961,10 @@
     "message": "The text-removal server did not answer, so the text was covered with the background color. Check that it is running and allowed in settings.",
     "description": "Image panel note when the local text-removal server failed."
   },
+  "imageMoveTranslation": {
+    "message": "Drag to move this translation. Double-click to put it back.",
+    "description": "Tooltip on a translation drawn over an image."
+  },
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."

@@ -1961,6 +1961,10 @@
     "message": "원문 지우기 서버가 응답하지 않아 배경색으로 덮었습니다. 서버가 실행 중인지, 설정에서 접근을 허용했는지 확인하세요.",
     "description": "Image panel note when the local text-removal server failed."
   },
+  "imageMoveTranslation": {
+    "message": "끌어서 번역 위치를 옮길 수 있습니다. 더블클릭하면 원래 자리로 돌아갑니다.",
+    "description": "Tooltip on a translation drawn over an image."
+  },
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."

@@ -33,7 +33,15 @@ import {
 } from '@/shared/image';
 import { ocrDownloadLabel, ocrDownloadProgressLabel, ocrTierOf } from '@/ui/ocr-download';
 import { BUBBLE_STYLE, appendCopyIcons, attachUiShadow, uiShadow } from './overlay';
-import { drawOverlay, groupBlocks, type OverlayBlock, type Rect } from './image-overlay';
+import {
+  groupBlocks,
+  layoutOverlay,
+  paintOverlay,
+  type OverlayBlock,
+  type OverlayLayout,
+  type OverlayOffset,
+  type Rect,
+} from './image-overlay';
 import { snapVlmBlocks } from './vlm-snap';
 
 const MAX_IMAGE_SIDE = 2048;
@@ -75,6 +83,8 @@ export interface ImageTranslationLabels {
   inpaintFailed?: string;
   /** The local text-removal server is not running, not granted, or failed. */
   inpaintServerFailed?: string;
+  /** Tooltip on a drawn translation: drag to move, double-click to put back. */
+  moveTranslation?: string;
 }
 
 /** Where the OCR pixels sit inside the image element, as fractions of its box. */
@@ -405,8 +415,13 @@ export class ImageTranslationController {
   private overlayDrawing: {
     context: CanvasRenderingContext2D;
     pixels: ImageDataLike;
-    blocks: readonly OverlayBlock[];
-    translations: ReadonlyMap<string, string>;
+    layouts: OverlayLayout[];
+    base: ImageData;
+    cleaned: boolean;
+    /** Where the reader dragged translations, in image pixels. */
+    offsets: Map<string, OverlayOffset>;
+    hits: Map<string, HTMLElement>;
+    frame: number | null;
   } | null = null;
   private placement: PixelPlacement | null = null;
   private overlayShown = true;
@@ -426,6 +441,9 @@ export class ImageTranslationController {
     this.parts = null;
     this.overlayHost?.remove();
     this.overlayHost = null;
+    if (this.overlayDrawing?.frame != null) {
+      document.defaultView?.cancelAnimationFrame?.(this.overlayDrawing.frame);
+    }
     this.overlayDrawing = null;
     this.placement = null;
     this.overlayShown = true;
@@ -1236,13 +1254,23 @@ export class ImageTranslationController {
     canvas.height = pixels.height;
     const context = canvas.getContext('2d');
     if (!context) return;
-    drawOverlay(
+    const layouts = layoutOverlay(context, pixels, {
+      blocks,
+      translations,
+      fontFamily: OVERLAY_FONT_FAMILY,
+    });
+    const drawing = {
       context,
-      new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height),
       pixels,
-      { blocks, translations, cleaned: false, fontFamily: OVERLAY_FONT_FAMILY },
-    );
-    this.overlayDrawing = { context, pixels, blocks, translations };
+      layouts,
+      base: new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height),
+      cleaned: false,
+      offsets: new Map<string, OverlayOffset>(),
+      hits: new Map<string, HTMLElement>(),
+      frame: null,
+    };
+    this.overlayDrawing = drawing;
+    this.paintOverlayNow();
 
     const host = doc.createElement('div');
     host.dataset.sakuttoImageOverlay = '';
@@ -1257,8 +1285,21 @@ export class ImageTranslationController {
     const shadow = uiShadow(host);
     if (!shadow) return;
     const style = doc.createElement('style');
-    style.textContent = ':host{all:initial}canvas{display:block;width:100%;height:100%}';
+    style.textContent =
+      ':host{all:initial}canvas{display:block;width:100%;height:100%}' +
+      '.hit{position:absolute;pointer-events:auto;cursor:move;touch-action:none;' +
+      'border-radius:4px}.hit:hover,.hit.dragging{outline:1px dashed rgba(37,99,235,.85);' +
+      'outline-offset:2px}';
     shadow.append(style, canvas);
+    for (const layout of layouts) {
+      const hit = doc.createElement('div');
+      hit.className = 'hit';
+      hit.title = this.options.labels.moveTranslation ?? '';
+      this.bindDrag(hit, layout.block.id, host);
+      drawing.hits.set(layout.block.id, hit);
+      shadow.append(hit);
+    }
+    this.placeHits();
     doc.documentElement.append(host);
     this.overlayHost = host;
     this.placement = placement;
@@ -1274,17 +1315,104 @@ export class ImageTranslationController {
     const drawing = this.overlayDrawing;
     if (!drawing) return;
     if (cleaned.width !== drawing.pixels.width || cleaned.height !== drawing.pixels.height) return;
-    drawOverlay(
-      drawing.context,
-      new ImageData(new Uint8ClampedArray(cleaned.data), cleaned.width, cleaned.height),
-      drawing.pixels,
-      {
-        blocks: drawing.blocks,
-        translations: drawing.translations,
-        cleaned: true,
-        fontFamily: OVERLAY_FONT_FAMILY,
-      },
+    drawing.base = new ImageData(
+      new Uint8ClampedArray(cleaned.data),
+      cleaned.width,
+      cleaned.height,
     );
+    drawing.cleaned = true;
+    this.paintOverlayNow();
+  }
+
+  private paintOverlayNow(): void {
+    const drawing = this.overlayDrawing;
+    if (!drawing) return;
+    paintOverlay(drawing.context, drawing.base, drawing.layouts, {
+      cleaned: drawing.cleaned,
+      fontFamily: OVERLAY_FONT_FAMILY,
+      offsets: drawing.offsets,
+    });
+  }
+
+  /** Puts each drag handle over its translation, in percent of the image. */
+  private placeHits(): void {
+    const drawing = this.overlayDrawing;
+    if (!drawing) return;
+    const { width, height } = drawing.pixels;
+    for (const layout of drawing.layouts) {
+      const hit = drawing.hits.get(layout.block.id);
+      if (!hit) continue;
+      const offset = drawing.offsets.get(layout.block.id);
+      // Grab a little around the glyphs: thin text would be hard to hit.
+      const pad = Math.max(2, layout.fitted.fontSize * 0.3);
+      const x = layout.text.x + (offset?.dx ?? 0) - pad;
+      const y = layout.text.y + (offset?.dy ?? 0) - pad;
+      hit.style.left = String((x / width) * 100) + '%';
+      hit.style.top = String((y / height) * 100) + '%';
+      hit.style.width = String(((layout.text.width + pad * 2) / width) * 100) + '%';
+      hit.style.height = String(((layout.text.height + pad * 2) / height) * 100) + '%';
+    }
+  }
+
+  /**
+   * Lets the reader drag a translation off something it hides. The cover or the erased
+   * source stays where the text was; only the translation moves. Double-click puts it back.
+   */
+  private bindDrag(hit: HTMLElement, id: string, host: HTMLElement): void {
+    let start: { x: number; y: number; dx: number; dy: number; pointer: number } | null = null;
+    const repaint = (): void => {
+      const drawing = this.overlayDrawing;
+      if (!drawing || drawing.frame !== null) return;
+      const view = host.ownerDocument.defaultView;
+      const run = (): void => {
+        drawing.frame = null;
+        this.paintOverlayNow();
+        this.placeHits();
+      };
+      if (view?.requestAnimationFrame) drawing.frame = view.requestAnimationFrame(run);
+      else run();
+    };
+    const stop = (event: Event): void => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    hit.addEventListener('pointerdown', (event) => {
+      const drawing = this.overlayDrawing;
+      if (!drawing || event.button !== 0) return;
+      stop(event);
+      const offset = drawing.offsets.get(id) ?? { dx: 0, dy: 0 };
+      start = { x: event.clientX, y: event.clientY, ...offset, pointer: event.pointerId };
+      hit.classList.add('dragging');
+      hit.setPointerCapture?.(event.pointerId);
+    });
+    hit.addEventListener('pointermove', (event) => {
+      const drawing = this.overlayDrawing;
+      if (!drawing || !start || event.pointerId !== start.pointer) return;
+      stop(event);
+      const shown = host.getBoundingClientRect();
+      const scaleX = shown.width > 0 ? drawing.pixels.width / shown.width : 1;
+      const scaleY = shown.height > 0 ? drawing.pixels.height / shown.height : 1;
+      drawing.offsets.set(id, {
+        dx: start.dx + (event.clientX - start.x) * scaleX,
+        dy: start.dy + (event.clientY - start.y) * scaleY,
+      });
+      repaint();
+    });
+    const end = (event: PointerEvent): void => {
+      if (!start || event.pointerId !== start.pointer) return;
+      stop(event);
+      start = null;
+      hit.classList.remove('dragging');
+      hit.releasePointerCapture?.(event.pointerId);
+    };
+    hit.addEventListener('pointerup', end);
+    hit.addEventListener('pointercancel', end);
+    // The image may sit inside a link: a drag must not open it.
+    hit.addEventListener('click', stop);
+    hit.addEventListener('dblclick', (event) => {
+      stop(event);
+      if (this.overlayDrawing?.offsets.delete(id)) repaint();
+    });
   }
 
   private toggleOverlay(): void {

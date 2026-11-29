@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   bubbleBoxes,
   drawOverlay,
+  layoutOverlay,
+  paintOverlay,
   fitText,
   groupBlocks,
   inkFor,
@@ -282,5 +284,29 @@ describe('drawOverlay', () => {
     });
     expect(ctx.fillRect).not.toHaveBeenCalled();
     expect(ctx.fillText).toHaveBeenCalledOnce();
+  });
+
+  it('moves only the translation: the cover stays and a backdrop follows the text', () => {
+    const ctx = context();
+    const drawing = {
+      blocks,
+      translations: new Map([['block-0', '안녕']]),
+      fontFamily: 'sans-serif',
+    };
+    const layouts = layoutOverlay(ctx as never, image, drawing);
+    expect(layouts).toHaveLength(1);
+    const [{ text }] = layouts as [(typeof layouts)[0]];
+    paintOverlay(ctx as never, {} as ImageData, layouts, {
+      cleaned: false,
+      fontFamily: 'sans-serif',
+      offsets: new Map([['block-0', { dx: 40, dy: 30 }]]),
+    });
+    const rects = ctx.fillRect.mock.calls as number[][];
+    // First the cover at the source line, then the backdrop at the moved text.
+    expect(rects[0]![0]).toBeLessThan(15);
+    expect(rects.at(-1)![1]).toBeGreaterThan(text.y + 20);
+    const [, x, y] = ctx.fillText.mock.calls[0] as [string, number, number];
+    expect(x).toBeCloseTo(text.x + text.width / 2 + 40);
+    expect(y).toBeGreaterThan(text.y + 30);
   });
 });

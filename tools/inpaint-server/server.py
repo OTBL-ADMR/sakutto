@@ -4,7 +4,8 @@
 The extension's built-in text removal runs onnxruntime-web on single-thread WASM (or WebGPU
 where the browser offers it), which takes many seconds per manga page. This helper runs the
 same kind of model through onnxruntime with DirectML (Windows, any DX12 GPU), Core ML
-(Apple silicon) or CUDA, and falls back to the CPU.
+(Apple silicon), CUDA (NVIDIA) or MIGraphX/ROCm (AMD on Linux), and falls back to all CPU
+cores.
 
 It listens on loopback only and answers only Sakutto's background page:
 
@@ -12,7 +13,7 @@ It listens on loopback only and answers only Sakutto's background page:
                        -> {"image": "data:image/png;base64,...", "provider": "...", ...}
     GET  /health       -> {"model": "lama", "provider": "DmlExecutionProvider"}
 
-Run `setup_inpaint_server.ps1` (Windows) or `setup_inpaint_server.sh` (macOS/Linux) once,
+Run `setup_inpaint_server.ps1` (Windows) or `setup_inpaint_server.sh` (Linux/macOS) once,
 then start it with the command those scripts print.
 """
 
@@ -40,6 +41,8 @@ PROVIDER_ORDER = [
     "DmlExecutionProvider",
     "CoreMLExecutionProvider",
     "CUDAExecutionProvider",
+    "MIGraphXExecutionProvider",
+    "ROCMExecutionProvider",
     "CPUExecutionProvider",
 ]
 PROVIDER_ALIASES = {
@@ -47,6 +50,8 @@ PROVIDER_ALIASES = {
     "directml": "DmlExecutionProvider",
     "coreml": "CoreMLExecutionProvider",
     "cuda": "CUDAExecutionProvider",
+    "migraphx": "MIGraphXExecutionProvider",
+    "rocm": "ROCMExecutionProvider",
     "cpu": "CPUExecutionProvider",
 }
 EXTENSION_ORIGIN = re.compile(r"^(chrome|moz|safari-web)-extension://[A-Za-z0-9._-]+$")
@@ -402,7 +407,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--models-dir", type=Path, default=HERE / "models")
     parser.add_argument(
         "--provider",
-        help="force a backend: dml, coreml, cuda or cpu (default: the fastest available)",
+        help="force a backend: dml, coreml, cuda, migraphx, rocm or cpu (default: the fastest available)",
     )
     args = parser.parse_args(argv)
 

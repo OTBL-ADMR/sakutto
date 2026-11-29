@@ -575,6 +575,63 @@ describe('ImageTranslationController in place', () => {
     controller.close();
   });
 
+  it('lets the reader drag a translation off the art and double-click it back', async () => {
+    const element = image();
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 200, height: 120 }),
+    );
+    const drawn: Array<[string, number, number]> = [];
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      return {
+        drawImage: vi.fn(),
+        getImageData: () => ({
+          width: this.width,
+          height: this.height,
+          data: new Uint8ClampedArray(this.width * this.height * 4).fill(255),
+        }),
+        putImageData: vi.fn(),
+        fillRect: vi.fn(),
+        strokeText: vi.fn(),
+        fillText: vi.fn((text: string, x: number, y: number) => drawn.push([text, x, y])),
+        measureText: (text: string) => ({ width: text.length * 6 }),
+      } as unknown as CanvasRenderingContext2D;
+    });
+    const controller = new ImageTranslationController({
+      labels: { ...labels, moveTranslation: 'Drag to move' },
+      recognize: vi.fn(async () => ocr),
+      translate: vi.fn(async function* () {
+        yield { id: 'block-0', final: '안녕', engine: 'plamo' } as const;
+      }),
+      loadSettings: async () => settings({ imageInPlace: true }),
+    });
+    await controller.start('https://example.test/scan.png');
+    const overlay = document.querySelector<HTMLElement>('[data-sakutto-image-overlay]')!;
+    vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 200, height: 120 }),
+    );
+    const hit = uiShadow(overlay)!.querySelector<HTMLElement>('.hit')!;
+    expect(hit.title).toBe('Drag to move');
+    const before = drawn.at(-1)!;
+    const pointer = (type: string, x: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      return event;
+    };
+    hit.dispatchEvent(pointer('pointerdown', 10, 10));
+    hit.dispatchEvent(pointer('pointermove', 30, 50));
+    hit.dispatchEvent(pointer('pointerup', 30, 50));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const after = drawn.at(-1)!;
+    expect(after[1] - before[1]).toBeGreaterThan(0);
+    expect(after[2] - before[2]).toBeGreaterThan(after[1] - before[1] - 1);
+    hit.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(drawn.at(-1)![1]).toBeCloseTo(before[1]);
+    controller.close();
+  });
+
   it('keeps the popup-only flow and line segments when in-place is off', async () => {
     image();
     stubDrawingCanvas();

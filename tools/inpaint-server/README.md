@@ -8,7 +8,9 @@ with LaMa. This helper runs the models on your GPU instead, through onnxruntime:
 | --- | --- |
 | Windows | DirectML: any DX12 GPU (Radeon, Intel Arc/Xe, GeForce) |
 | macOS | Core ML (Apple silicon) |
-| Linux / anything else | CPU, or CUDA with `onnxruntime-gpu` |
+| Linux, NVIDIA | CUDA (`--cuda`) |
+| Linux, AMD Radeon | MIGraphX/ROCm (`--rocm`, needs ROCm installed) |
+| Linux, anything else | all CPU cores |
 
 It listens on `127.0.0.1:8765` only, answers only browser-extension origins (web pages get
 403, and a Host check blocks DNS rebinding), and keeps nothing on disk.
@@ -22,18 +24,20 @@ powershell -ExecutionPolicy Bypass -File setup_inpaint_server.ps1
 .venv\Scripts\python server.py --model lama
 ```
 
-macOS / Linux:
+Linux / macOS:
 
 ```sh
-bash setup_inpaint_server.sh
+bash setup_inpaint_server.sh          # or --cuda / --rocm, see the top of the script
 .venv/bin/python server.py --model lama
 ```
+
+On Linux, `sakutto-inpaint.service` runs it as a systemd user service at login.
 
 Then in Sakutto settings: **In-place translation → Text removal → Local server (GPU)**, and
 allow access when asked.
 
 Options: `--model migan` (faster, weaker on textured or translucent bubbles), `--port`,
-`--provider dml|coreml|cuda|cpu` to force a backend.
+`--provider dml|coreml|cuda|migraphx|rocm|cpu` to force a backend.
 
 Each request prints the backend, image size, number of model windows and time.
 

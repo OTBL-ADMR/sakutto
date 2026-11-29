@@ -615,23 +615,41 @@ type Context2D = Pick<
   | 'textAlign'
 >;
 
+/** Where and how one block's translation is drawn, worked out once per image. */
+export interface OverlayLayout {
+  block: OverlayBlock;
+  background: Rgb;
+  /** Box the text is centred in, before any move by the reader. */
+  box: Rect;
+  fitted: FittedText;
+  /** Extent of the drawn text, before any move by the reader. */
+  text: Rect;
+}
+
+/** How far the reader dragged a block's translation, in image pixels. */
+export interface OverlayOffset {
+  dx: number;
+  dy: number;
+}
+
+function fontFor(drawing: Pick<OverlayDrawing, 'fontFamily' | 'fontWeight'>, size: number): string {
+  return `${String(drawing.fontWeight ?? 600)} ${String(size)}px ${drawing.fontFamily}`;
+}
+
 /**
- * Paints the translated image: the base pixels (text already removed, or the original), a
- * flat cover over each source line when nothing removed it, then the fitted translation.
+ * Fits every translation inside its speech bubble. Separate from painting so that moving a
+ * block only repaints: the bubble search runs once per image.
  */
-export function drawOverlay(
-  context: Context2D,
-  base: ImageData,
+export function layoutOverlay(
+  context: Pick<Context2D, 'font' | 'measureText'>,
   original: ImageDataLike,
-  drawing: OverlayDrawing,
-): void {
-  context.putImageData(base, 0, 0);
-  const font = (size: number): string =>
-    `${String(drawing.fontWeight ?? 600)} ${String(size)}px ${drawing.fontFamily}`;
+  drawing: Omit<OverlayDrawing, 'cleaned'>,
+): OverlayLayout[] {
   const measure: MeasureText = (text, size) => {
-    context.font = font(size);
+    context.font = fontFor(drawing, size);
     return context.measureText(text).width;
   };
+  const layouts: OverlayLayout[] = [];
   for (const block of drawing.blocks) {
     const translation = drawing.translations.get(block.id)?.trim();
     if (!translation) continue;
@@ -660,29 +678,81 @@ export function drawOverlay(
       }
     }
     if (fitted.overflow) fitted = truncateToHeight(fitted, box.height);
-    if (!drawing.cleaned || block.cover) {
-      context.fillStyle = cssColor(background);
-      const pad = Math.max(1, Math.round(block.lineSize * 0.15));
-      for (const line of block.lineBoxes) {
-        context.fillRect(line.x - pad, line.y - pad, line.width + pad * 2, line.height + pad * 2);
-      }
-    }
     const textHeight = fitted.lines.length * fitted.lineHeight;
-    const top = box.y + Math.max(0, (box.height - textHeight) / 2);
-    const ink = inkFor(background);
-    context.font = font(fitted.fontSize);
+    const textWidth = Math.max(0, ...fitted.lines.map((line) => measure(line, fitted.fontSize)));
+    const text = {
+      x: box.x + (box.width - textWidth) / 2,
+      y: box.y + Math.max(0, (box.height - textHeight) / 2),
+      width: textWidth,
+      height: textHeight,
+    };
+    layouts.push({ block, background, box, fitted, text });
+  }
+  return layouts;
+}
+
+/**
+ * Paints laid-out translations: the base pixels (text already removed, or the original), a
+ * flat cover over each source line when nothing removed it, then each translation, moved by
+ * the reader's offset if any. A moved translation gets a backdrop in its bubble's color, as
+ * it may now sit over artwork.
+ */
+export function paintOverlay(
+  context: Context2D,
+  base: ImageData,
+  layouts: readonly OverlayLayout[],
+  drawing: Pick<OverlayDrawing, 'cleaned' | 'fontFamily' | 'fontWeight'> & {
+    offsets?: ReadonlyMap<string, OverlayOffset>;
+  },
+): void {
+  context.putImageData(base, 0, 0);
+  for (const { block, background } of layouts) {
+    if (drawing.cleaned && !block.cover) continue;
+    context.fillStyle = cssColor(background);
+    const pad = Math.max(1, Math.round(block.lineSize * 0.15));
+    for (const line of block.lineBoxes) {
+      context.fillRect(line.x - pad, line.y - pad, line.width + pad * 2, line.height + pad * 2);
+    }
+  }
+  for (const { block, background, fitted, text } of layouts) {
+    const offset = drawing.offsets?.get(block.id);
+    const dx = offset?.dx ?? 0;
+    const dy = offset?.dy ?? 0;
+    if (dx !== 0 || dy !== 0) {
+      const pad = Math.max(2, Math.round(fitted.fontSize * 0.3));
+      context.fillStyle = cssColor(background);
+      context.fillRect(
+        text.x + dx - pad,
+        text.y + dy - pad,
+        text.width + pad * 2,
+        text.height + pad * 2,
+      );
+    }
+    context.font = fontFor(drawing, fitted.fontSize);
     context.textBaseline = 'middle';
     context.textAlign = 'center';
     context.lineJoin = 'round';
     context.strokeStyle = cssColor(background);
     context.lineWidth = Math.max(1, fitted.fontSize * 0.16);
-    context.fillStyle = ink;
+    context.fillStyle = inkFor(background);
     fitted.lines.forEach((line, index) => {
-      const cx = box.x + box.width / 2;
-      const cy = top + fitted.lineHeight * (index + 0.5);
+      const cx = text.x + text.width / 2 + dx;
+      const cy = text.y + fitted.lineHeight * (index + 0.5) + dy;
       // A halo in the background color keeps text readable over inpainted texture.
       context.strokeText(line, cx, cy);
       context.fillText(line, cx, cy);
     });
   }
+}
+
+/** `layoutOverlay` and `paintOverlay` in one go; returns the layouts. */
+export function drawOverlay(
+  context: Context2D,
+  base: ImageData,
+  original: ImageDataLike,
+  drawing: OverlayDrawing,
+): OverlayLayout[] {
+  const layouts = layoutOverlay(context, original, drawing);
+  paintOverlay(context, base, layouts, drawing);
+  return layouts;
 }

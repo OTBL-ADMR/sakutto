@@ -1,0 +1,16 @@
+# systemd user unit for the Sakutto text-removal helper (Linux).
+#   mkdir -p ~/.config/systemd/user
+#   cp sakutto-inpaint.service ~/.config/systemd/user/
+#   (edit the two paths below if the folder is not ~/sakutto/tools/inpaint-server)
+#   systemctl --user daemon-reload && systemctl --user enable --now sakutto-inpaint
+#   journalctl --user -u sakutto-inpaint -f     # per-request timings
+[Unit]
+Description=Sakutto text-removal helper (LaMa on loopback)
+
+[Service]
+WorkingDirectory=%h/sakutto/tools/inpaint-server
+ExecStart=%h/sakutto/tools/inpaint-server/.venv/bin/python server.py --model lama
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

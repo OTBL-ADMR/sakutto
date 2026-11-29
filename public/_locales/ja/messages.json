@@ -1970,6 +1970,10 @@
     "message": "文字消去サーバーが応答しなかったため、背景色で覆いました。サーバーが起動していて、設定で許可されているか確認してください。",
     "description": "Image panel note when the local text-removal server failed."
   },
+  "imageMoveTranslation": {
+    "message": "ドラッグで訳文を移動できます。ダブルクリックで元の位置に戻ります。",
+    "description": "Tooltip on a translation drawn over an image."
+  },
   "modelHyMt2": {
     "message": "Hy-MT2 (1.8B, Tencent)",
     "description": "Name of the optional Tencent Hy-MT2 translation model."
