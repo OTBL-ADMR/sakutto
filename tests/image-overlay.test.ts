@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  avoid,
   bubbleBoxes,
   drawOverlay,
   layoutOverlay,
@@ -11,6 +12,7 @@ import {
   ringColor,
   textBox,
   type MeasureText,
+  type OverlayBlock,
 } from '@/dom/image-overlay';
 import type { OcrQuad, OcrRegion, OcrResult } from '@/engine/ocr/types';
 
@@ -308,5 +310,55 @@ describe('drawOverlay', () => {
     const [, x, y] = ctx.fillText.mock.calls[0] as [string, number, number];
     expect(x).toBeCloseTo(text.x + text.width / 2 + 40);
     expect(y).toBeGreaterThan(text.y + 30);
+  });
+
+  it('keeps two translations from overlapping on an open background', () => {
+    const ctx = context();
+    // A caption right above a list: on plain white each box would grow over the other.
+    const wide = { width: 300, height: 200, data: new Uint8ClampedArray(300 * 200 * 4).fill(255) };
+    const caption: OverlayBlock = {
+      id: 'caption',
+      orientation: 'horizontal',
+      box: { x: 20, y: 20, width: 200, height: 90 },
+      lineBoxes: [{ x: 40, y: 30, width: 160, height: 20 }],
+      lineSize: 20,
+      text: '',
+    };
+    const list: OverlayBlock = {
+      id: 'list',
+      orientation: 'horizontal',
+      box: { x: 20, y: 60, width: 200, height: 120 },
+      lineBoxes: [
+        { x: 40, y: 80, width: 160, height: 20 },
+        { x: 40, y: 104, width: 160, height: 20 },
+      ],
+      lineSize: 20,
+      text: '',
+    };
+    const layouts = layoutOverlay(ctx as never, wide, {
+      blocks: [caption, list],
+      translations: new Map([
+        ['caption', '프로그램을 작성 (어셈블리 언어 또는 C 언어) 그리고 저장하기'],
+        ['list', '에디터를 사용하여 작성 MOV LW X X X MOV WF X X X VTF SS X X X GOTO X X X'],
+      ]),
+      fontFamily: 'sans-serif',
+    });
+    const [a, b] = layouts as [(typeof layouts)[0], (typeof layouts)[0]];
+    const overlapX =
+      Math.min(a.text.x + a.text.width, b.text.x + b.text.width) - Math.max(a.text.x, b.text.x);
+    const overlapY =
+      Math.min(a.text.y + a.text.height, b.text.y + b.text.height) - Math.max(a.text.y, b.text.y);
+    expect(overlapX <= 0 || overlapY <= 0).toBe(true);
+  });
+
+  it('gives up the side of a box another translation occupies', () => {
+    const box = { x: 0, y: 0, width: 100, height: 100 };
+    expect(
+      avoid(box, { x: 0, y: 60, width: 100, height: 40 }, { x: 40, y: 20, width: 20, height: 10 }),
+    ).toEqual({ x: 0, y: 0, width: 100, height: 60 });
+    // No side holds the source text: nothing to do.
+    expect(
+      avoid(box, { x: 30, y: 30, width: 40, height: 40 }, { x: 45, y: 45, width: 10, height: 10 }),
+    ).toBe(box);
   });
 });

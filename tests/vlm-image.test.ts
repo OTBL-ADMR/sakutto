@@ -257,37 +257,9 @@ describe('snapVlmBlocks', () => {
       [511, 437, 551, 584],
       [835, 744, 875, 988],
     ];
-    const lines: Array<[number, number, number, number]> = [
-      [14, 73, 98, 94],
-      [13, 94, 67, 118],
-      [300, 3, 379, 28],
-      [370, 3, 466, 29],
-      [134, 59, 252, 84],
-      [315, 71, 392, 93],
-      [468, 71, 555, 93],
-      [609, 71, 726, 92],
-      [135, 83, 250, 105],
-      [314, 93, 382, 116],
-      [468, 93, 535, 115],
-      [608, 93, 684, 115],
-      [135, 105, 241, 127],
-      [127, 140, 258, 158],
-      [279, 140, 411, 157],
-      [437, 140, 563, 157],
-      [126, 154, 223, 174],
-      [280, 155, 414, 173],
-      [437, 155, 572, 173],
-      [126, 170, 220, 190],
-      [278, 170, 310, 190],
-      [434, 170, 470, 190],
-      [126, 187, 208, 205],
-      [370, 192, 479, 213],
-      [126, 202, 208, 220],
-      [532, 229, 705, 247],
-    ];
     const snapped = snapVlmBlocks(
       boxes.map((box, index) => ({ box, translation: String(index) })),
-      detection(lines.map(([x0, y0, x1, y1]) => [x0, y0, x1 - x0, y1 - y0])),
+      detection(CHART_LINES.map(([x0, y0, x1, y1]) => [x0, y0, x1 - x0, y1 - y0])),
       754,
       247,
     );
@@ -300,6 +272,41 @@ describe('snapVlmBlocks', () => {
     for (const block of snapped.blocks) {
       expect(block.box.y + block.box.height).toBeLessThanOrEqual(247);
     }
+  });
+
+  it('maps a reading whose grid of boxes sits right of and above the chart', () => {
+    // A second Gemma 4 reading of the same chart: every box about 55px right, rows squeezed.
+    // Without the correction each translation landed in the next box over.
+    const boxes: Array<[number, number, number, number]> = [
+      [11, 413, 73, 633],
+      [175, 24, 354, 194],
+      [175, 244, 354, 414],
+      [175, 444, 354, 614],
+      [175, 644, 354, 814],
+      [175, 844, 354, 1000],
+      [375, 244, 554, 414],
+      [375, 444, 554, 614],
+      [375, 644, 554, 814],
+      [575, 444, 654, 614],
+      [845, 744, 924, 1000],
+    ];
+    const snapped = snapVlmBlocks(
+      boxes.map((box, index) => ({ box, translation: String(index) })),
+      detection(CHART_LINES.map(([x0, y0, x1, y1]) => [x0, y0, x1 - x0, y1 - y0])),
+      754,
+      247,
+    );
+    const byId = new Map(snapped.blocks.map((block) => [block.id, block]));
+    const left = (id: string) => Math.min(...byId.get(id)!.lineBoxes.map((line) => line.x));
+    // MPLAB circle, program box, assemble box, PIC box, breadboard box.
+    expect(left('vlm-1')).toBeLessThan(20);
+    expect(left('vlm-2')).toBeGreaterThan(120);
+    expect(left('vlm-2')).toBeLessThan(140);
+    expect(left('vlm-3')).toBeGreaterThan(300);
+    expect(left('vlm-3')).toBeLessThan(320);
+    expect(left('vlm-4')).toBeGreaterThan(460);
+    expect(left('vlm-5')).toBeGreaterThan(600);
+    expect(byId.get('vlm-6')!.lineBoxes).toHaveLength(5);
   });
 
   it('keeps a model-only block with padding and a flat cover', () => {
@@ -404,3 +411,33 @@ describe('text removal on a local server', () => {
     ).toBe(true);
   });
 });
+
+/** Detector lines of a 754x247 flow chart (PP-OCRv6), from a reader's console. */
+const CHART_LINES: Array<[number, number, number, number]> = [
+  [14, 73, 98, 94],
+  [13, 94, 67, 118],
+  [300, 3, 379, 28],
+  [370, 3, 466, 29],
+  [134, 59, 252, 84],
+  [315, 71, 392, 93],
+  [468, 71, 555, 93],
+  [609, 71, 726, 92],
+  [135, 83, 250, 105],
+  [314, 93, 382, 116],
+  [468, 93, 535, 115],
+  [608, 93, 684, 115],
+  [135, 105, 241, 127],
+  [127, 140, 258, 158],
+  [279, 140, 411, 157],
+  [437, 140, 563, 157],
+  [126, 154, 223, 174],
+  [280, 155, 414, 173],
+  [437, 155, 572, 173],
+  [126, 170, 220, 190],
+  [278, 170, 310, 190],
+  [434, 170, 470, 190],
+  [126, 187, 208, 205],
+  [370, 192, 479, 213],
+  [126, 202, 208, 220],
+  [532, 229, 705, 247],
+];

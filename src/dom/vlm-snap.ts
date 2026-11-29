@@ -226,7 +226,6 @@ export function snapVlmBlocks(
     ];
   });
   const raw = vlm.map((block) => (block.box ? vlmBoxToRect(block.box, width, height) : null));
-  const identity = { x: { scale: 1, offset: 0 }, y: { scale: 1, offset: 0 } };
   const claim = (fit: { x: AxisMap; y: AxisMap }) => {
     const boxes = raw.map((box) =>
       box ? clampRect(mapRect(box, fit.x, fit.y), width, height) : null,
@@ -271,8 +270,9 @@ export function snapVlmBlocks(
     });
     return { fit, boxes, owner, supported: new Set(owner.values()).size };
   };
-  const plain = claim(identity);
-  const corrected = claim(
+  // The correction is only returned when it lines the text up clearly better; counting
+  // claimed blocks instead would favour wrong claims (every block claims something).
+  const { fit, boxes, owner } = claim(
     alignVlmBoxes(
       raw,
       detected.map((block) => block.box),
@@ -280,8 +280,6 @@ export function snapVlmBlocks(
       height,
     ),
   );
-  // The correction (already a clearly better text overlap) must not cost detector support.
-  const { fit, boxes, owner } = corrected.supported >= plain.supported ? corrected : plain;
 
   // Second pass: a line no reach covered well enough joins the nearest model block when it
   // sits right next to it (the last lines of a list, a caption the model placed a little

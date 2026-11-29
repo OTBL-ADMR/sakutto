@@ -647,6 +647,74 @@ function fontFor(drawing: Pick<OverlayDrawing, 'fontFamily' | 'fontWeight'>, siz
   return `${String(drawing.fontWeight ?? 600)} ${String(size)}px ${drawing.fontFamily}`;
 }
 
+function fitTranslation(
+  translation: string,
+  rect: Rect,
+  block: OverlayBlock,
+  measure: MeasureText,
+): FittedText {
+  const first = fitText(translation, rect, glyphSize(block), measure);
+  return first.overflow
+    ? fitText(translation, rect, glyphSize(block), measure, { minSize: 5 })
+    : first;
+}
+
+function textExtent(box: Rect, fitted: FittedText, measure: MeasureText): Rect {
+  const height = fitted.lines.length * fitted.lineHeight;
+  const width = Math.max(0, ...fitted.lines.map((line) => measure(line, fitted.fontSize)));
+  return {
+    x: box.x + (box.width - width) / 2,
+    y: box.y + Math.max(0, (box.height - height) / 2),
+    width,
+    height,
+  };
+}
+
+function intersectionArea(a: Rect, b: Rect): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+/**
+ * The largest part of `box` on one side of `obstacle` that still holds the centre of the
+ * block's own source text; `box` itself when no side does.
+ */
+export function avoid(box: Rect, obstacle: Rect, anchor: Rect): Rect {
+  const right = box.x + box.width;
+  const bottom = box.y + box.height;
+  const cx = anchor.x + anchor.width / 2;
+  const cy = anchor.y + anchor.height / 2;
+  const sides: Rect[] = [
+    { x: box.x, y: box.y, width: obstacle.x - box.x, height: box.height },
+    {
+      x: obstacle.x + obstacle.width,
+      y: box.y,
+      width: right - (obstacle.x + obstacle.width),
+      height: box.height,
+    },
+    { x: box.x, y: box.y, width: box.width, height: obstacle.y - box.y },
+    {
+      x: box.x,
+      y: obstacle.y + obstacle.height,
+      width: box.width,
+      height: bottom - (obstacle.y + obstacle.height),
+    },
+  ].filter(
+    (side) =>
+      side.width >= 4 &&
+      side.height >= 4 &&
+      cx >= side.x &&
+      cx <= side.x + side.width &&
+      cy >= side.y &&
+      cy <= side.y + side.height,
+  );
+  if (sides.length === 0) return box;
+  return sides.reduce((best, side) =>
+    side.width * side.height > best.width * best.height ? side : best,
+  );
+}
+
 /**
  * Fits every translation inside its speech bubble. Separate from painting so that moving a
  * block only repaints: the bubble search runs once per image.
@@ -675,12 +743,7 @@ export function layoutOverlay(
     const candidates = block.cover
       ? { grown: block.box, widest: null }
       : bubbleBoxes(original, block, background);
-    const fitIn = (rect: Rect): FittedText => {
-      const first = fitText(translation, rect, glyphSize(block), measure);
-      return first.overflow
-        ? fitText(translation, rect, glyphSize(block), measure, { minSize: 5 })
-        : first;
-    };
+    const fitIn = (rect: Rect): FittedText => fitTranslation(translation, rect, block, measure);
     const size = (fit: FittedText): number => (fit.overflow ? 0 : fit.fontSize);
     let box = candidates.grown;
     let fitted = fitIn(box);
@@ -692,15 +755,28 @@ export function layoutOverlay(
       }
     }
     if (fitted.overflow) fitted = truncateToHeight(fitted, box.height);
-    const textHeight = fitted.lines.length * fitted.lineHeight;
-    const textWidth = Math.max(0, ...fitted.lines.map((line) => measure(line, fitted.fontSize)));
-    const text = {
-      x: box.x + (box.width - textWidth) / 2,
-      y: box.y + Math.max(0, (box.height - textHeight) / 2),
-      width: textWidth,
-      height: textHeight,
-    };
-    layouts.push({ block, background, box, fitted, text });
+    layouts.push({ block, background, box, fitted, text: textExtent(box, fitted, measure) });
+  }
+
+  // Keep translations apart: where two drawn texts overlap, each gives up the side of its
+  // box the other one occupies and is fitted again (smaller if it must).
+  for (let pass = 0; pass < 2; pass++) {
+    for (const layout of layouts) {
+      for (const other of layouts) {
+        if (other === layout || intersectionArea(layout.text, other.text) <= 0) continue;
+        const anchor = unionRect(
+          layout.block.lineBoxes.length > 0 ? layout.block.lineBoxes : [layout.box],
+        );
+        const box = avoid(layout.box, other.text, anchor);
+        if (box === layout.box) continue;
+        const translation = drawing.translations.get(layout.block.id)!.trim();
+        let fitted = fitTranslation(translation, box, layout.block, measure);
+        if (fitted.overflow) fitted = truncateToHeight(fitted, box.height);
+        layout.box = box;
+        layout.fitted = fitted;
+        layout.text = textExtent(box, fitted, measure);
+      }
+    }
   }
   return layouts;
 }
